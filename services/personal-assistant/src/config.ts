@@ -1,0 +1,65 @@
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+
+import * as v from 'valibot'
+
+const text = v.pipe(v.string(), v.trim(), v.minLength(1))
+const identity = v.pipe(text, v.maxLength(200))
+const pathValue = v.pipe(text, v.check(isAbsolute))
+const note = v.strictObject({ principal: identity, title: identity, content: v.pipe(text, v.maxLength(6000)) })
+const principal = v.strictObject({
+  id: identity,
+  key: v.pipe(text, v.regex(/^[\w-]{32,128}$/)),
+  dingtalk: v.optional(v.strictObject({ corpId: identity, staffId: identity })),
+})
+const configSchema = v.strictObject({
+  port: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535)), 18765),
+  dbPath: pathValue,
+  stageDir: v.optional(pathValue),
+  persona: v.optional(v.pipe(text, v.maxLength(5000)), '你是 AIRI 个人助理。默认使用中文，先给结论，再给依据。'),
+  principals: v.pipe(v.array(principal), v.minLength(1), v.maxLength(10)),
+  model: v.strictObject({ baseUrl: v.pipe(text, v.url()), key: text, model: identity }),
+  tavilyKey: v.optional(text),
+  dingtalk: v.optional(v.strictObject({ clientId: identity, clientSecret: text })),
+  notes: v.optional(v.pipe(v.array(note), v.maxLength(200)), []),
+})
+
+function databasePath(path: string) {
+  if (existsSync(path))
+    return realpathSync(path)
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error('Dangling database symlink')
+  return join(realpathSync(dirname(path)), basename(path))
+}
+
+function isInside(root: string, file: string) {
+  const fromRoot = relative(root, file)
+  return !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`)
+}
+
+/** 读取服务配置，在建库和启动 HTTP 之前拒绝越界路径。 */
+export function loadConfig(path: string) {
+  const data: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  const parsed = v.safeParse(configSchema, data)
+  if (!parsed.success)
+    throw new Error('Invalid assistant configuration')
+  const config = parsed.output
+  const ids = new Set(config.principals.map(person => person.id))
+  const keys = new Set(config.principals.map(person => person.key))
+  const bindings = config.principals.flatMap(person => person.dingtalk ? [JSON.stringify(person.dingtalk)] : [])
+  if (ids.size !== config.principals.length || keys.size !== ids.size || new Set(bindings).size !== bindings.length)
+    throw new Error('Duplicate assistant identity, key or DingTalk binding')
+  if (config.notes.some(entry => !ids.has(entry.principal)))
+    throw new Error('Unknown note owner')
+  if (!!config.dingtalk !== !!bindings.length)
+    throw new Error('DingTalk needs credentials and at least one identity binding')
+  const url = new URL(config.model.baseUrl)
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]'
+  if (url.username || url.password || url.hash || url.search || (url.protocol !== 'https:' && (!loopback || url.protocol !== 'http:')))
+    throw new Error('Model base URL must be HTTPS or use a loopback test server')
+  const dbPath = databasePath(config.dbPath)
+  const stageDir = config.stageDir && realpathSync(config.stageDir)
+  if (stageDir && [realpathSync(path), dbPath].some(file => isInside(stageDir, file)))
+    throw new Error('Keep the config and database outside static files')
+  return { ...config, stageDir, dbPath }
+}

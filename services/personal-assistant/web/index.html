@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AIRI 个人助理</title>
+  <link rel="stylesheet" href="./assistant.css">
+  <script type="module" src="./assistant.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">AIRI / 个人工作台</div>
+      <a href="../">角色舞台</a>
+    </header>
+    <h1>个人助理</h1>
+    <p class="intro">这里和已绑定的钉钉单聊共用对话和记忆。</p>
+    <form id="unlock">
+      <label for="key">访问密钥</label>
+      <div class="entry"><input id="key" type="password" required autocomplete="off"><button>进入</button></div>
+      <small>密钥仅保留在此网页打开期间。</small>
+    </form>
+    <section id="session" hidden aria-label="助理会话">
+      <div class="tools"><button id="refresh" type="button">刷新记录</button><button id="lock" type="button">锁定</button></div>
+      <ol id="history" aria-label="最近对话"></ol>
+      <form id="composer">
+        <label for="message">发给 AIRI</label>
+        <textarea id="message" rows="3" maxlength="4000" required placeholder="例如：给我整理今天的待办"></textarea>
+        <div class="composer-footer"><small>可用指令：/记住、/记忆、/忘记、/搜索、/知识</small><button>发送</button></div>
+      </form>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <noscript>使用助理需要启用 JavaScript。</noscript>
+  </main>
+</body>
+</html>

@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light;
+  color: #263733;
+  background: #f2f6f2;
+  font: 16px/1.55 ui-rounded, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --panel: #fff;
+  --line: #d7e0d9;
+  --accent: #216451;
+  --muted: #4f675f;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { width: min(100% - 2rem, 46rem); margin: 0 auto; padding: clamp(1.5rem, 8vw, 4rem) 0; }
+header, .tools, .entry, .composer-footer { display: flex; align-items: center; gap: .7rem; }
+header, .composer-footer { justify-content: space-between; }
+.eyebrow, small { color: var(--muted); }
+.eyebrow { font-size: .8rem; letter-spacing: .12em; font-weight: 700; }
+h1 { margin: 1.7rem 0 .2rem; font-size: clamp(2rem, 7vw, 3.25rem); line-height: 1.16; }
+.intro { margin: 0 0 1.7rem; color: var(--muted); }
+a { color: var(--accent); text-underline-offset: .2em; }
+form, #history > li { border: 1px solid var(--line); border-radius: 1rem; background: var(--panel); padding: 1rem; }
+label, #history strong { display: block; margin-bottom: .35rem; font-weight: 650; }
+input, textarea, button { font: inherit; border-radius: .7rem; }
+input, textarea { width: 100%; min-width: 0; border: 1px solid var(--line); padding: .65rem .75rem; color: inherit; background: var(--panel); }
+textarea { resize: vertical; }
+button { flex: none; border: 0; padding: .65rem .9rem; cursor: pointer; background: var(--accent); color: white; }
+button:disabled { opacity: .55; cursor: wait; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.tools button { background: var(--panel); color: var(--accent); border: 1px solid var(--line); }
+#history { list-style: none; display: grid; gap: .55rem; margin: .75rem 0; padding: 0; }
+#history :is(strong, p, a) { overflow-wrap: anywhere; }
+#history p { margin: .35rem 0; white-space: pre-wrap; }
+.sources { margin: .65rem 0 0; padding-left: 1.35rem; }
+.empty, #status { color: var(--muted); }
+.composer-footer { flex-wrap: wrap; margin-top: .45rem; }
+.composer-footer button { margin-left: auto; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; color: #deebe2; background: #1b2723; --panel: #263530; --line: #50635a; --muted: #b7c9c0; --accent: #a0dcc1; }
+  button { color: #142a20; }
+}

@@ -1,0 +1,2 @@
+@airi path /airi /airi/*
+reverse_proxy @airi 127.0.0.1:18769

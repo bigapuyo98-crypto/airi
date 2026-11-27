@@ -1,0 +1,27 @@
+{
+  "name": "@proj-airi/personal-assistant",
+  "type": "module",
+  "version": "0.15.4",
+  "private": true,
+  "description": "Shared personal assistant for the AIRI web deployment and DingTalk",
+  "engines": { "node": ">=24.22.1 <25" },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "build": "tsdown src/main.ts --platform node",
+    "test:run": "vitest run --config vitest.config.ts",
+    "test:smoke": "vitest run --config vitest.smoke.config.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hono/node-server": "catalog:",
+    "@xsai/generate-text": "catalog:",
+    "dingtalk-stream": "2.1.7-beta.1",
+    "hono": "catalog:",
+    "valibot": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:vitest"
+  }
+}

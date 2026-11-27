@@ -1,0 +1,96 @@
+name: Verify AIRI personal assistant
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - '.github/workflows/verify-personal-assistant.yml'
+      - 'apps/stage-web/**'
+      - 'services/personal-assistant/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'patches/**'
+      - 'turbo.json'
+      - 'uno.config.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/setup@v3
+        with:
+          runtime: node@24.22.1
+          cache: true
+          save-cache: false
+          install: false
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Caddy and Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends caddy
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Lint workspace
+        run: pnpm run lint
+
+      - name: Build Stage and assistant
+        run: |
+          pnpm -F @proj-airi/personal-assistant run typecheck
+          pnpm -F @proj-airi/personal-assistant run build
+          pnpm -F @proj-airi/stage-web run build --base=/airi/
+
+      - name: Verify relay and browser against the build
+        env:
+          AIRI_SMOKE_STAGE_DIR: ${{ github.workspace }}/apps/stage-web/dist
+          AIRI_SMOKE_REPORT_DIR: ${{ github.workspace }}/smoke-report
+        run: |
+          export AIRI_SMOKE_CHROMIUM="$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')"
+          test -x "$AIRI_SMOKE_CHROMIUM"
+          pnpm -F @proj-airi/personal-assistant run test:smoke
+          node services/personal-assistant/test/relay-smoke.mjs
+
+      - name: Run root and workspace tests
+        env:
+          NODE_OPTIONS: --no-experimental-webstorage
+        run: |
+          pnpm run test:root
+          pnpm run test:run
+
+      - name: Save browser captures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: airi-personal-assistant-browser-${{ github.sha }}
+          path: smoke-report/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Save verified build outputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: airi-personal-assistant-${{ github.sha }}
+          path: |
+            apps/stage-web/dist/
+            services/personal-assistant/dist/
+            services/personal-assistant/web/
+          if-no-files-found: error
+          retention-days: 7

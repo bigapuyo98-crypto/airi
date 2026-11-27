@@ -36,6 +36,7 @@ import { usePWAStore } from './stores/pwa'
 
 usePWAStore()
 
+const stageLogoUrl = `${import.meta.env.BASE_URL}favicon.svg`
 const contextBridgeStore = useContextBridgeStore()
 const authStore = useAuthStore()
 const i18n = useI18n()
@@ -214,7 +215,7 @@ watch(() => router.currentRoute.value.meta.onboarding, (onboarding, previous) =>
 </script>
 
 <template>
-  <StartupOverlay logo-src="/favicon.svg" @finished="openOnboardingAfterStartup" @skip-model="continueWithoutModel">
+  <StartupOverlay :logo-src="stageLogoUrl" @finished="openOnboardingAfterStartup" @skip-model="continueWithoutModel">
     <StageTransitionGroup
       :primary-color="primaryColor"
       :secondary-color="secondaryColor"
