@@ -5,7 +5,7 @@
     {
       "id": "assistant-contract",
       "status": "PASS",
-      "evidence": "The ordinary Vitest suite passed 16/16, including in a directory without dist. GitHub run 45974961748 passed assistant type checking and build."
+      "evidence": "GitHub run 45985024635 passed 16/16 assistant unit tests, type checking, and build."
     },
     {
       "id": "local-relay-browser",
@@ -14,13 +14,13 @@
     },
     {
       "id": "repository-regressions",
-      "status": "FAIL",
-      "evidence": "Run 45974961748 passed 121/121 root tests and both API shards. The billing migration passed in 3354 ms. The remaining workspace run passed 77 of 78 Turbo tasks. Tamagotchi reported 1283 passed, one failed, and three skipped. Its mobile input measured 250.0625 px instead of 238 px after the send action appeared. No Tamagotchi source or test changed."
+      "status": "PASS",
+      "evidence": "Run 45985024635 completed successfully. It passed 121/121 root tests, both API shards, and the remaining whole-workspace tests. The previous Tamagotchi failure remains recorded in the issue. No Tamagotchi test changed and no regression was suppressed."
     },
     {
       "id": "github-build-and-browser",
       "status": "PASS",
-      "evidence": "Run 45974961748 passed the frozen install, full lint, Stage /airi/ and assistant builds, 13 Linux smoke regressions, and the browser check against both real builds. Screenshot artifact https://github.com/bigapuyo98-crypto/airi/actions/runs/45974961748/artifacts/15187895570 contains stage.png and assistant.png. The model was a loopback fixture."
+      "evidence": "Run 45985024635 passed locked install, workspace lint, both builds, 13/13 Linux smoke regressions, and Caddy and Chromium smoke against the packaged runtime. Browser captures: https://github.com/bigapuyo98-crypto/airi/actions/runs/45985024635/artifacts/15190429983. The CI model was a loopback fixture."
     },
     {
       "id": "quality",
@@ -29,13 +29,33 @@
     },
     {
       "id": "github-dev-verification",
-      "status": "FAIL",
-      "evidence": "Run https://github.com/bigapuyo98-crypto/airi/actions/runs/45974961748 on 0c1e70f4ec010ff0dd5c88978d72976b9fa86f44 completed with failure in the full workspace test step. The workflow skipped the verified build artifact upload. The issue records both prior runs."
+      "status": "PASS",
+      "evidence": "Run https://github.com/bigapuyo98-crypto/airi/actions/runs/45985024635 on af84892685a5eb54ed0c8e6fb3dfe22e0e944774 completed successfully. Runtime archive https://github.com/bigapuyo98-crypto/airi/actions/runs/45985024635/artifacts/15191192855 verified on the Mac mini, SHA-256 24810e4adc7403a00540ffe7ecad6fa3caf08009fb17114ef258fd238f501bea."
+    },
+    {
+      "id": "production-web-and-relay",
+      "status": "PASS",
+      "evidence": "The exact archive runs on Node 24.22.1 arm64. Public Stage HTML, prefixed module and assistant page returned 200. Anonymous assistant API calls returned 401. An authenticated public turn completed with the real model in 4050 ms. The same SQLite turn survived separate app and tunnel restarts. The gateway root, gateway API, legacy prefixed model path, and Reader readiness were preserved. The scoped SSH role denied shell, local forwarding, and a different remote port."
+    },
+    {
+      "id": "production-dingtalk-platform",
+      "status": "PASS",
+      "evidence": "DWS v1.0.66 created and published version 1.0.0 of the independent AIRI app. The approval precheck returned requiresApproval=false, sensitive=false, and publishable=true. Publish and version status both returned RELEASE with exit 0. Published scope readback returned allVisible=false, exactly one user, and no departments, roles, or groups. The robot readback returned configured=true and mode=STREAM. The existing reference app was not changed."
+    },
+    {
+      "id": "production-dingtalk-stream",
+      "status": "PASS",
+      "evidence": "The new credentials passed real OAuth from the Mac mini with HTTP 200. Captured output went through SSH standard input, not command arguments. The existing private config was backed up and updated atomically with mode 0600. Existing fields remained equal. The original principal gained the operator binding. A SIGTERM restart produced a new process, fresh connect success and assistant listening logs in 1.620 seconds, and two established TCP connections. All three baseline turns remained in public authorized history. The new log segment contained no known application secret, model key, or web access key. Public postflight passed 9/9 with exit 0. The preserved legacy prefixed model route returned 200 HTML, not the initial check's incorrect 401 JSON expectation. Active Caddy matched the saved candidate and still excluded that path from AIRI."
+    },
+    {
+      "id": "production-dingtalk-delivery",
+      "status": "PASS",
+      "evidence": "The operator sent the requested real direct message. Read-only local and public authorized history requests returned HTTP 200 with exit 0. Both returned four records with identical per-record hashes: three preserved web turns and one DingTalk turn. The operator binding and acceptance text matched. The ordinary model reply had status=done, delivery=sent, and a non-empty answer. Delivery passed 1/1. services/personal-assistant/src/dingtalk.ts:56-58 sets sent only after HTTP success and errcode=0. services/personal-assistant/src/app.ts:185 reads the principal history. services/personal-assistant/web/assistant.js:32,96 fetches and renders that endpoint. Browser rendering of this specific turn was not checked. One message does not establish a long-term failure rate."
     },
     {
       "id": "production-release",
       "status": "BLOCKED",
-      "evidence": "The operator authorized deployment and live tests. Mac mini host verification failed because its ED25519 key is not trusted. The existing relay rejected the available SSH user. No production writes or live model and DingTalk calls ran. The existing gateway still returns 401 JSON at /v1/models."
+      "evidence": "Web deployment, single-user platform release, Mac mini Stream connection, and one real DingTalk reply are verified. The same turn appears in the authenticated web history endpoint. Deployment and live direct-message tasks are complete. Full product acceptance remains blocked by the repository quality criterion. Recovery under logged-in LaunchAgents passed. Unattended cold boot was not tested."
     }
   ]
 }
