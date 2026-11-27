@@ -179,6 +179,10 @@ These rules name the standard implementation for common helpers. The [`enforce-r
 - In a PR or an issue that an agent writes, give the request of the user, the scenario, and the harness and model. The `create-pr` skill gives the format.
 - To create, open, publish, or prepare a pull request, use the [`create-pr`](.agents/skills/create-pr/SKILL.md) skill. It also covers request context, agent attribution, visual evidence, and review follow-up.
 
+## Local issue tracker
+
+Use the [local issue tracker](docs/agents/issue-tracker.md) to work on project tasks.
+
 ## Task Routing
 
 Skills are in `.agents/skills/<name>/SKILL.md`. Read the listed file before you start the task.
