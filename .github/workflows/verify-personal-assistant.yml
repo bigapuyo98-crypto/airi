@@ -61,7 +61,7 @@ jobs:
       - name: Assemble the Mac mini runtime bundle
         run: |
           bundle="$RUNNER_TEMP/airi-bundle"
-          pnpm -F @proj-airi/personal-assistant deploy --prod --legacy --no-optional "$bundle/assistant"
+          pnpm --config.inject-workspace-packages=true -F @proj-airi/personal-assistant deploy --prod --no-optional "$bundle/assistant"
           cp -a services/personal-assistant/{dist,web,deploy} "$bundle/assistant/"
           cp -a apps/stage-web/dist "$bundle/stage"
           if find "$bundle/assistant/node_modules" -type f -name '*.node' -print -quit | grep -q .; then
