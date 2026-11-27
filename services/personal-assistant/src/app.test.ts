@@ -10,6 +10,7 @@ import { createApp } from './app'
 
 const aliceKey = 'test-alice-key-not-for-use'
 const bobKey = 'test-bob-key-not-for-use'
+const sticker = { id: '002', label: '开心', file: '002.gif' }
 const cleanup: (() => void)[] = []
 
 afterEach(() => {
@@ -17,7 +18,7 @@ afterEach(() => {
     close()
 })
 
-function fixture() {
+function fixture(overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
   const path = mkdtempSync(join(tmpdir(), 'airi-assistant-test-'))
   const dbPath = join(path, 'assistant.sqlite')
   const generate = vi.fn(async (_input: ModelInput) => 'fixture reply')
@@ -34,6 +35,8 @@ function fixture() {
     generate,
     search,
     notes: [{ principal: 'alice', title: '报销政策', content: '差旅住宿上限 500 元。' }],
+    stickers: [sticker],
+    ...overrides,
   }
   cleanup.push(() => rmSync(path, { recursive: true, force: true }))
   const assistant = createApp(options)
@@ -124,6 +127,113 @@ describe('shared assistant', () => {
     await post('forget', '/忘记 1')
     await post('query', '我的偏好呢')
     expect(generate.mock.lastCall?.[0]).toMatchObject({ memories: [] })
+  })
+
+  it('recalls relevant notes for ordinary chat without sharing them across principals', async () => {
+    const { post, generate } = fixture()
+    const question = '出差的住宿上限是多少？'
+    const response = await post('related', question)
+    expect(response.status).toBe(200)
+    expect(generate.mock.lastCall?.[0]).toMatchObject({ sourceType: null, sources: [{ title: '报销政策', content: '差旅住宿上限 500 元。' }] })
+    expect((await response.json()).turn.sources).toEqual([])
+
+    await post('unrelated', '你好，今天过得怎么样？')
+    expect(generate.mock.lastCall?.[0].sources).toEqual([])
+    await post('related', question, bobKey)
+    expect(generate.mock.lastCall?.[0].sources).toEqual([])
+  })
+
+  it.each([
+    ['聊一下秦朝', ['中国古代史']],
+    ['李白', ['唐诗选读']],
+    ['隋唐', ['隋唐制度']],
+    ['聊聊王阳明心学', ['心学入门']],
+    ['于谦北京保卫战', ['明代人物']],
+    ['唐', []],
+    ['请问关于那个中国历史朝代故事，有没有什么知道的？', []],
+    ['ab', []],
+    ['How to use SQLite?', ['Database notes']],
+  ])('recalls only relevant notes for %s', async (question, titles) => {
+    const notes = [
+      { title: '中国古代史', content: '秦朝建立了统一的郡县体系。' },
+      { title: '帮我看一下报销', content: '今天可以走差旅流程。' },
+      { title: '唐诗选读', content: '李白写了《将进酒》。' },
+      { title: '隋唐制度', content: '这一时期建立了三省六部制。' },
+      { title: '心学入门', content: '王阳明提倡知行合一。' },
+      { title: '明代人物', content: '于谦率军守住京师。' },
+      { title: '礼貌用语', content: '这句话有些唐突。' },
+      { title: 'Database notes', content: 'The service uses SQLite.' },
+      { title: 'Fabrication notes', content: 'Examples for an SQLiteBackup fixture.' },
+    ].map(note => ({ ...note, principal: 'alice' }))
+    const { post, generate } = fixture({ notes })
+    expect((await post('recall', question)).status).toBe(200)
+    expect(generate.mock.lastCall?.[0].sources.map(note => note.title)).toEqual(titles)
+  })
+
+  it.each([
+    ['聊聊《故事会》', ['故事会']],
+    ['How are you?', []],
+    ['cat?', []],
+    ['tell me about cat?', []],
+  ])('recalls topics without matching generic words in %s', async (question, titles) => {
+    const { post, generate } = fixture({ notes: [
+      { principal: 'alice', title: '故事会', content: '读书活动。' },
+      { principal: 'alice', title: 'How to back up SQLite', content: 'Database instructions.' },
+      { principal: 'alice', title: 'bobcat?', content: 'Wildcat notes.' },
+    ] })
+    expect((await post('recall', question)).status).toBe(200)
+    expect(generate.mock.lastCall?.[0].sources.map(note => note.title)).toEqual(titles)
+  })
+
+  it('keeps explicit note lookup limited to the requested substring', async () => {
+    const { post, generate } = fixture()
+    const response = await post('notes-miss', '/知识 住宿政策')
+    expect((await response.json()).turn).toMatchObject({ answer: '没有查到匹配的资料。', sources: [] })
+    expect(generate).not.toHaveBeenCalled()
+  })
+
+  it('stores the selected sticker separately from the reply text across restart', async () => {
+    const { post, options, generate } = fixture()
+    generate.mockResolvedValueOnce('今天不错 [表情:002]')
+    const response = await post('sticker', '今天开心吗？')
+    const reply = { answer: '今天不错', sticker: { id: '002', label: '开心' } }
+    expect(response.status).toBe(200)
+    expect(generate.mock.lastCall?.[0].stickers).toEqual([sticker])
+    expect((await response.json()).turn).toMatchObject(reply)
+
+    cleanup.pop()?.()
+    const restarted = createApp(options)
+    cleanup.push(restarted.close)
+    const history = await restarted.app.request('/airi/assistant/api/turns', { headers: { Authorization: `Bearer ${aliceKey}` } })
+    expect((await history.json()).turns).toMatchObject([reply])
+  })
+
+  it('preserves the raw reply when no sticker pack is configured', async () => {
+    const { post, generate } = fixture({ stickers: [] })
+    const raw = '  示例\n\n\n```text\n[sticker:demo]\n```\n[sticker:demo]  '
+    generate.mockResolvedValueOnce(raw)
+    const response = await post('no-pack', '展示示例')
+    expect(response.status).toBe(200)
+    expect((await response.json()).turn).toMatchObject({ answer: raw, sticker: null })
+  })
+
+  it.each(['', ' [表情:002]'])('keeps inline sticker examples with tail %j', async (tail) => {
+    const { post, generate } = fixture()
+    const example = '示例：`[sticker:demo]`。\n\n\n下一段'
+    generate.mockResolvedValueOnce(example + tail)
+    const response = await post('sticker-example', '展示示例')
+    expect(response.status).toBe(200)
+    expect((await response.json()).turn).toMatchObject({ answer: example, sticker: tail ? { id: '002', label: '开心' } : null })
+  })
+
+  it.each([['/知识 报销政策', 'notes'], ['/搜索 最新公告', 'web']])('disables sticker parsing for %s', async (text, sourceType) => {
+    const { post, generate } = fixture()
+    const raw = '资料摘要 `[sticker:demo]` [表情:002]'
+    generate.mockResolvedValueOnce(raw)
+    const response = await post('lookup', text)
+    expect(response.status).toBe(200)
+    expect(generate.mock.lastCall?.[0]).toMatchObject({ sourceType, stickers: [] })
+    expect((await response.json()).turn).toMatchObject({ answer: raw, sticker: null })
   })
 
   it('searches only for the explicit query and returns citations', async () => {

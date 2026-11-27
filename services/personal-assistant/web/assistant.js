@@ -53,6 +53,16 @@ function render(turns) {
     const reply = document.createElement('p')
     reply.textContent = turn.answer ?? ({ pending: '正在处理', failed: '生成失败', unknown: '上次执行中断，结果未知' }[turn.status] ?? '')
     item.append(label, question, reply)
+    const sticker = turn.sticker
+    if (typeof sticker?.id === 'string' && /^[\w-]{1,32}$/.test(sticker.id)
+      && typeof sticker.label === 'string' && sticker.label.trim() && sticker.label.length <= 40) {
+      const image = document.createElement('img')
+      image.className = 'sticker'
+      image.loading = 'lazy'
+      image.src = `stickers/${encodeURIComponent(sticker.id)}.gif`
+      image.alt = sticker.label
+      item.append(image)
+    }
     if (turn.delivery === 'unknown') {
       const detail = document.createElement('small')
       detail.textContent = '钉钉投递结果未确认。'

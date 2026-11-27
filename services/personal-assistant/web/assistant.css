@@ -31,6 +31,7 @@ button:disabled { opacity: .55; cursor: wait; }
 #history { list-style: none; display: grid; gap: .55rem; margin: .75rem 0; padding: 0; }
 #history :is(strong, p, a) { overflow-wrap: anywhere; }
 #history p { margin: .35rem 0; white-space: pre-wrap; }
+.sticker { display: block; max-width: min(100%, 140px); border-radius: .75rem; margin-top: .5rem; }
 .sources { margin: .65rem 0 0; padding-left: 1.35rem; }
 .empty, #status { color: var(--muted); }
 .composer-footer { flex-wrap: wrap; margin-top: .45rem; }

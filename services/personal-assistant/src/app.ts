@@ -1,4 +1,5 @@
 import type { Channel, SourceRef, Turn } from './history'
+import type { StickerMeta, StickerRef } from './stickers'
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,6 +10,7 @@ import { bodyLimit } from 'hono/body-limit'
 import * as v from 'valibot'
 
 import { openHistory } from './history'
+import { extractSticker } from './stickers'
 
 export const webPrefix = '/airi'
 const assistantPrefix = `${webPrefix}/assistant`
@@ -39,6 +41,7 @@ export interface ModelInput {
   memories: string[]
   sources: Source[]
   sourceType: 'web' | 'notes' | null
+  stickers?: StickerMeta[]
 }
 
 export interface AssistantOptions {
@@ -48,6 +51,7 @@ export interface AssistantOptions {
   generate: (input: ModelInput) => Promise<string>
   search?: (query: string) => Promise<Source[]>
   notes?: (Source & { principal: string })[]
+  stickers?: StickerMeta[]
 }
 
 class ConflictingMessage extends Error {}
@@ -59,6 +63,67 @@ function digest(key: string) {
 
 function publicSource({ title, url }: Source): SourceRef {
   return url ? { title, url } : { title }
+}
+
+const noteStopWords = new Set((
+  '能不能 有没有 是不是 为什么 怎么样 一下 怎么 什么 可以 聊聊 说说 帮我 请问 '
+  + '关于 那个 这个 就是 多少 哪里 觉得 今天 现在 知道 告诉 给我 没有 历史 中国 朝代 故事 你好 过得 '
+  + 'how what who why where when are you the and for with this that about '
+  + 'can please tell was were will would could should your have has had not'
+).split(' '))
+const hanWord = /^\p{Script=Han}{2,}$/u
+const hanChar = /^\p{Script=Han}$/u
+const noteSegmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+
+/** 标题命中的权重高于正文。短词和问句套语不参与评分。 */
+function recallNotes(ownedNotes: Source[], query: string): Source[] {
+  const text = query.toLowerCase()
+  const topic = text.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '').replace(/^(?:(?:聊聊|说说|聊一下|帮我|请问)[\s\p{P}]*)+/u, '')
+  const substrings = new Set<string>()
+  const english = new Set<string>()
+  for (const word of text.match(/[a-z0-9]+/g) ?? []) {
+    if (word.length >= 3 && /[a-z]/.test(word) && !noteStopWords.has(word))
+      english.add(word)
+  }
+  for (const run of topic.match(/\p{Script=Han}{2,}/gu) ?? []) {
+    if (!noteStopWords.has(run))
+      substrings.add(run)
+    // 分词字典不一定认识人名。保留相邻的单字，例如“于谦”。
+    let adjacent = ''
+    for (const { segment } of noteSegmenter.segment(run)) {
+      if (hanChar.test(segment)) {
+        adjacent += segment
+        continue
+      }
+      if (hanWord.test(adjacent) && !noteStopWords.has(adjacent))
+        substrings.add(adjacent)
+      adjacent = ''
+      if (hanWord.test(segment) && !noteStopWords.has(segment))
+        substrings.add(segment)
+    }
+    if (hanWord.test(adjacent) && !noteStopWords.has(adjacent))
+      substrings.add(adjacent)
+  }
+  if (!substrings.size && !english.size)
+    return []
+  for (const phrase of [text, topic]) {
+    if (phrase.length >= 2 && !noteStopWords.has(phrase) && /\p{Script=Han}/u.test(phrase))
+      substrings.add(phrase)
+  }
+  const scoreText = (value: string) => {
+    const candidate = value.toLowerCase()
+    const words = english.size ? new Set(candidate.match(/[a-z0-9]+/g)) : null
+    let score = 0
+    for (const term of substrings)
+      score += Number(candidate.includes(term))
+    for (const term of english)
+      score += Number(words?.has(term) === true)
+    return score
+  }
+  const scored = ownedNotes.map(note => ({ note, score: scoreText(note.title) * 3 + scoreText(note.content) }))
+    .filter(entry => entry.score > 0)
+    .sort((left, right) => right.score - left.score)
+  return scored.slice(0, 3).map(entry => entry.note)
 }
 
 /** 网页和钉钉复用同一份持久化历史。渠道只能提交本轮输入和外部消息标识。 */
@@ -74,51 +139,67 @@ export function createApp(options: AssistantOptions) {
       throw error
     }
   })()
+  const notes = options.notes ?? []
+  const noStickers: StickerMeta[] = []
+  const stickers = options.stickers ?? noStickers
   const queues = new Map<string, { tail: Promise<unknown>, count: number }>()
   const work = new Map<string, Promise<Turn>>()
 
-  async function answer(owner: string, text: string): Promise<{ answer: string, sources: SourceRef[] }> {
+  async function answer(owner: string, text: string): Promise<{ answer: string, sources: SourceRef[], sticker: StickerRef | null }> {
     const [command] = text.split(/\s+/, 1)
     const query = text.slice(command.length).trim()
     const memories = store.memories(owner)
     if (command === '/记住') {
       if (!query || query.length > 500)
-        return { answer: '请输入要记住的内容，最多 500 字。', sources: [] }
+        return { answer: '请输入要记住的内容，最多 500 字。', sources: [], sticker: null }
       if (memories.length >= 50)
-        return { answer: '已保存 50 条记忆。请用 /记忆 查看并删除不再需要的条目。', sources: [] }
+        return { answer: '已保存 50 条记忆。请用 /记忆 查看并删除不再需要的条目。', sources: [], sticker: null }
       store.remember(owner, query)
-      return { answer: '已记住。', sources: [] }
+      return { answer: '已记住。', sources: [], sticker: null }
     }
     if (command === '/记忆')
-      return { answer: memories.map(({ id, text }) => `${id}. ${text}`).join('\n') || '暂无长期记忆。', sources: [] }
+      return { answer: memories.map(({ id, text }) => `${id}. ${text}`).join('\n') || '暂无长期记忆。', sources: [], sticker: null }
     if (command === '/忘记') {
       const id = Number(query)
       const removed = /^\d+$/.test(query) && Number.isSafeInteger(id) && store.forget(owner, id)
-      return { answer: removed ? '已删除该长期记忆。' : '没有找到该记忆。请用 /记忆 查看编号。', sources: [] }
+      return { answer: removed ? '已删除该长期记忆。' : '没有找到该记忆。请用 /记忆 查看编号。', sources: [], sticker: null }
     }
     const sourceType = command === '/搜索' ? 'web' : command === '/知识' ? 'notes' : null
     if (sourceType && (!query || query.length > 300))
-      return { answer: '请输入 1 到 300 字的查询。', sources: [] }
-    if (sourceType === 'web' && !options.search)
-      return { answer: '尚未配置联网搜索。', sources: [] }
-    const sources = sourceType === 'web' && options.search
-      ? (await options.search(query)).slice(0, 5)
-      : sourceType === 'notes'
-        ? (options.notes ?? []).filter(note => note.principal === owner && `${note.title}\n${note.content}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5)
-        : []
+      return { answer: '请输入 1 到 300 字的查询。', sources: [], sticker: null }
+    let sources: Source[]
+    if (sourceType === 'web') {
+      if (!options.search)
+        return { answer: '尚未配置联网搜索。', sources: [], sticker: null }
+      sources = (await options.search(query)).slice(0, 5)
+    }
+    else {
+      const ownedNotes = notes.filter(note => note.principal === owner)
+      sources = sourceType === 'notes'
+        ? ownedNotes.filter(note => `${note.title}\n${note.content}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5)
+        : recallNotes(ownedNotes, text)
+    }
     if (sourceType && !sources.length)
-      return { answer: '没有查到匹配的资料。', sources: [] }
-    const response = (await options.generate({
+      return { answer: '没有查到匹配的资料。', sources: [], sticker: null }
+    const availableStickers = sourceType ? noStickers : stickers
+    const rawResponse = await options.generate({
       text: sourceType ? query : text,
       persona: options.persona,
       history: sourceType ? [] : store.context(owner),
       memories: sourceType ? [] : memories.map(entry => entry.text),
       sources: sources.map(({ title, content, url }) => ({ title, content, url })),
       sourceType,
-    })).trim()
-    if (!response)
+      stickers: availableStickers,
+    })
+    const extracted = availableStickers.length ? extractSticker(rawResponse, availableStickers) : { text: rawResponse, sticker: null }
+    const finalText = extracted.text || extracted.sticker?.label
+    if (!finalText?.trim())
       throw new Error('Model returned no text')
-    return { answer: sourceType ? response.replace(/https?:\/\/[^\s<>]+/giu, '[链接见来源]') : response, sources: sources.map(publicSource) }
+    return {
+      answer: sourceType ? finalText.replace(/https?:\/\/[^\s<>]+/giu, '[链接见来源]') : finalText,
+      sources: sourceType ? sources.map(publicSource) : [],
+      sticker: extracted.sticker ? { id: extracted.sticker.id, label: extracted.sticker.label } : null,
+    }
   }
 
   function submit(owner: string, channel: Channel, id: string, text: string) {
@@ -145,7 +226,7 @@ export function createApp(options: AssistantOptions) {
         store.finish(owner, channel, id, uncertain ? 'unknown' : 'failed', null, [])
         return store.requireTurn(owner, channel, id)
       }
-      store.finish(owner, channel, id, 'done', reply.answer, reply.sources)
+      store.finish(owner, channel, id, 'done', reply.answer, reply.sources, reply.sticker)
       return store.requireTurn(owner, channel, id)
     }).finally(() => {
       work.delete(key)

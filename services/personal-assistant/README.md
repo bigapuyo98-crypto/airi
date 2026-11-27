@@ -15,9 +15,13 @@ Use Node 24.22.1 or later in the Node 24 line. Put the JSON config and SQLite fi
 | `dingtalk` | Set `clientId` and `clientSecret` when one or more principals use DingTalk. Use an enterprise bot in Stream mode. |
 | `persona` | Optional server-side character and response style. |
 | `tavilyKey` | Optional key for `/搜索 query`. Only the explicit query goes to Tavily. |
-| `notes` | Optional array of `{ "principal": "owner", "title": "…", "content": "…" }` records for `/知识 query`. The owner filter applies before substring matching. |
+| `notes` | Optional array of `{ "principal": "owner", "title": "…", "content": "…" }` records. Chat recalls relevant notes from the signed-in principal. `/知识 query` searches that principal's notes for the exact query. |
 | `stageDir` | Absolute path to the optional Stage build. Build it with base `/airi/`. |
+| `stickerDir` | Absolute path to an optional read-only sticker pack. It must be separate from `stageDir`. Keep the config and database outside both directories. |
+| `publicOrigin` | Optional HTTPS origin, such as `https://example.com`, with no path, query, fragment, or credentials. DingTalk uses it if media upload fails. |
 | `port` | Defaults to `18765`, on local loopback only. |
+
+A sticker pack has a `catalog.json` array and a GIF named `<id>.gif` for each entry. Each entry has an `id` and `label`. The service ignores other fields. IDs contain 1 to 32 ASCII letters, digits, underscores, or hyphens. GIFs must contain data and cannot exceed 2 MiB each. The service rejects symbolic links in the pack. Registered GIFs are public so that DingTalk can fetch them. Do not put private images in the pack.
 
 The web page stores its access key in memory until it is locked or closed. `/记住 text`, `/记忆` and `/忘记 id` change the long-term memory list, not the chat archive. Search and notes use the retrieved material for the current answer. They do not update memories. Knowledge lookup is a small text collection, not a document importer.
 
@@ -27,7 +31,7 @@ Use the [verification workflow](../../.github/workflows/verify-personal-assistan
 
 Extract the verified archive on the app host. It contains `assistant/` with the Node dependencies and `stage/` with the optional web build. Set `AIRI_ASSISTANT_CONFIG` to the private config file, then run `node assistant/dist/main.mjs`. Without `stageDir`, `/airi/` redirects to the text assistant. With `stageDir`, open the shared assistant at `/airi/assistant/`. The unmodified Stage chat is separate. Serve a dedicated, read-only Stage build without symlinks. Stage cloud login is not part of the shared assistant. The current AIRI Auth server checks for `/auth/callback`. A Stage login at `/airi/` needs an issuer that accepts the prefixed callback and a live sign-in test.
 
-With an existing assistant build, run `node services/personal-assistant/test/relay-smoke.mjs` to check the relay. The smoke test needs Caddy and uses loopback ports `18769` and `19077`. Set `AIRI_SMOKE_STAGE_DIR` to the absolute path to a Stage build to check its entry script. Set `AIRI_SMOKE_CHROMIUM` to a Chromium executable to also check the assistant in a browser. A local fixture supplies the model response. `pnpm -F @proj-airi/personal-assistant run test:smoke` checks prefixes, port ownership, gateway POST, status codes, redirects, and cleanup. This command uses existing build files. Set `AIRI_SMOKE_CHROMIUM` to enable its browser redirect, interruption, and worker checks. Ordinary unit tests do not need Caddy or build files.
+With an existing assistant build, run `node services/personal-assistant/test/relay-smoke.mjs` to check the relay. The smoke test needs Caddy and uses loopback ports `18769` and `19077`. It checks the registered GIF and checks that an unregistered URL returns `404`. Set `AIRI_SMOKE_STAGE_DIR` to the absolute path to a Stage build to check its entry script. Set `AIRI_SMOKE_CHROMIUM` to a Chromium executable to also check the assistant reply and sticker image in a browser. A local fixture supplies the model response. `pnpm -F @proj-airi/personal-assistant run test:smoke` checks prefixes, port ownership, gateway POST, status codes, redirects, and cleanup. This command uses existing build files. Set `AIRI_SMOKE_CHROMIUM` to enable its browser redirect, interruption, and worker checks. Ordinary unit tests do not need Caddy or build files.
 
 ## Mac mini and relay
 

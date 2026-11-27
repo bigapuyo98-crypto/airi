@@ -4,8 +4,9 @@ import { serve } from '@hono/node-server'
 
 import { createApp } from './app'
 import { loadConfig } from './config'
-import { connectDingTalk } from './dingtalk'
+import { connectDingTalk, makeDingTalkStickerResolver } from './dingtalk'
 import { makeModel, makeSearch } from './providers'
+import { loadStickerPack } from './stickers'
 import { mountWeb } from './web'
 
 /** 装配入口。调用链：配置文件 → 共用会话服务 → 网页和钉钉适配器。 */
@@ -15,8 +16,9 @@ async function main() {
   if (!path)
     throw new Error('Set AIRI_ASSISTANT_CONFIG')
   const config = loadConfig(path)
-  const assistant = createApp({ ...config, generate: makeModel(config.model), search: config.tavilyKey ? makeSearch(config.tavilyKey) : undefined })
-  mountWeb(assistant.app, config.stageDir)
+  const stickers = config.stickerDir ? loadStickerPack(config.stickerDir) : undefined
+  const assistant = createApp({ ...config, stickers, generate: makeModel(config.model), search: config.tavilyKey ? makeSearch(config.tavilyKey) : undefined })
+  mountWeb(assistant.app, config.stageDir, { stickerDir: config.stickerDir, stickers })
   const server = serve({ fetch: assistant.app.fetch, hostname: '127.0.0.1', port: config.port })
   let stopDingTalk: (() => Promise<void>) | undefined
   try {
@@ -27,8 +29,10 @@ async function main() {
         resolve()
       })
     })
-    if (config.dingtalk)
-      stopDingTalk = await connectDingTalk(config.dingtalk, assistant.acceptDingTalk)
+    if (config.dingtalk) {
+      const resolveStickerRef = makeDingTalkStickerResolver(config.dingtalk, config.stickerDir, stickers, config.publicOrigin)
+      stopDingTalk = await connectDingTalk(config.dingtalk, assistant.acceptDingTalk, { resolveStickerRef })
+    }
   }
   catch {
     server.close()

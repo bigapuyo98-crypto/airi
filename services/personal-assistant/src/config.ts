@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import * as v from 'valibot'
@@ -16,6 +16,8 @@ const configSchema = v.strictObject({
   port: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535)), 18765),
   dbPath: pathValue,
   stageDir: v.optional(pathValue),
+  stickerDir: v.optional(pathValue),
+  publicOrigin: v.optional(v.pipe(text, v.regex(/^https:\/\/[^/?#\\@\s\p{Cc}]+\/?$/iu), v.url())),
   persona: v.optional(v.pipe(text, v.maxLength(5000)), '你是 AIRI 个人助理。默认使用中文，先给结论，再给依据。'),
   principals: v.pipe(v.array(principal), v.minLength(1), v.maxLength(10)),
   model: v.strictObject({ baseUrl: v.pipe(text, v.url()), key: text, model: identity }),
@@ -35,6 +37,22 @@ function databasePath(path: string) {
 function isInside(root: string, file: string) {
   const fromRoot = relative(root, file)
   return !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`)
+}
+
+function containsDirectory(root: string, dir: string) {
+  if (isInside(root, dir))
+    return true
+  // Directory identity also covers aliases on case-insensitive volumes.
+  const rootStat = statSync(root, { bigint: true })
+  while (true) {
+    const stat = statSync(dir, { bigint: true })
+    if (stat.dev === rootStat.dev && stat.ino === rootStat.ino)
+      return true
+    const parent = dirname(dir)
+    if (parent === dir)
+      return false
+    dir = parent
+  }
 }
 
 /** 读取服务配置，在建库和启动 HTTP 之前拒绝越界路径。 */
@@ -57,9 +75,18 @@ export function loadConfig(path: string) {
   const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]'
   if (url.username || url.password || url.hash || url.search || (url.protocol !== 'https:' && (!loopback || url.protocol !== 'http:')))
     throw new Error('Model base URL must be HTTPS or use a loopback test server')
+  const publicOrigin = config.publicOrigin ? new URL(config.publicOrigin).origin : undefined
   const dbPath = databasePath(config.dbPath)
-  const stageDir = config.stageDir && realpathSync(config.stageDir)
-  if (stageDir && [realpathSync(path), dbPath].some(file => isInside(stageDir, file)))
-    throw new Error('Keep the config and database outside static files')
-  return { ...config, stageDir, dbPath }
+  const stageDir = config.stageDir && realpathSync.native(config.stageDir)
+  const stickerDir = config.stickerDir && realpathSync.native(config.stickerDir)
+  if (stageDir && stickerDir && (containsDirectory(stageDir, stickerDir) || containsDirectory(stickerDir, stageDir)))
+    throw new Error('stageDir and stickerDir must not overlap')
+  const staticRoots = [stageDir, stickerDir].filter((dir): dir is string => Boolean(dir))
+  if (staticRoots.length) {
+    const configDir = dirname(realpathSync(path))
+    const dbDir = dirname(dbPath)
+    if (staticRoots.some(root => dbPath === root || containsDirectory(root, configDir) || containsDirectory(root, dbDir)))
+      throw new Error('Keep the config and database outside static files')
+  }
+  return { ...config, stageDir, stickerDir, publicOrigin, dbPath }
 }

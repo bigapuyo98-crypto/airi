@@ -68,6 +68,19 @@ function fixture(t) {
   return { temporary, stage, service, reports, env, start }
 }
 
+it.for([['001.gif', 404], ['unregistered.gif', 200]])('rejects an incorrect status on the sticker route %s', async ([file, status], t) => {
+  const f = fixture(t)
+  const relay = join(f.service, 'deploy/relay.caddy')
+  writeFileSync(relay, `
+handle /airi/assistant/stickers/${file} {
+  respond "broken sticker route" ${status}
+}
+${readFileSync(relay, 'utf8')}`)
+  const result = await f.start()
+  assert.equal(result.code, 1, result.stderr)
+  assert.ok(result.stderr.includes(`Unexpected sticker status for ${file}`), result.stderr)
+})
+
 it('rejects a Stage module outside the public prefix', async (t) => {
   const f = fixture(t)
   writeFileSync(join(f.stage, 'index.html'), '<script type="module" src="/wrong.js"></script>')

@@ -1,0 +1,126 @@
+import type { Stats } from 'node:fs'
+
+import { Buffer } from 'node:buffer'
+import { constants, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import * as v from 'valibot'
+
+const stickerId = v.pipe(v.string(), v.regex(/^[\w-]{1,32}$/))
+const stickerLabel = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(40))
+export const stickerRefSchema = v.object({ id: stickerId, label: stickerLabel })
+export type StickerRef = v.InferOutput<typeof stickerRefSchema>
+
+export interface StickerMeta extends StickerRef {
+  file: string
+}
+
+const MAX_STICKER_BYTES = 2 * 1024 * 1024
+const tagPattern = /^\[(?:表情|sticker)[ \t]*[:：]([^[\]\r\n]{1,40})\]$/iu
+
+function isStickerFile(stat?: Stats) {
+  return stat?.isFile() && stat.size > 0 && stat.size <= MAX_STICKER_BYTES
+}
+
+function skipTagWhitespace(text: string, end: number) {
+  while (end > 0 && /[ \t\r\n]/.test(text[end - 1]))
+    end--
+  return end
+}
+
+/** 读取受限目录里的表情包清单，拒绝符号链接和目录越界。 */
+export function loadStickerPack(dir: string): StickerMeta[] {
+  if (lstatSync(dir).isSymbolicLink() || readdirSync(dir, { recursive: true, withFileTypes: true }).some(entry => entry.isSymbolicLink()))
+    throw new Error('Sticker directory must not contain symbolic links')
+  const catalogPath = join(dir, 'catalog.json')
+  if (!lstatSync(catalogPath, { throwIfNoEntry: false })?.isFile())
+    throw new Error('Sticker directory is missing catalog.json')
+  const items = v.parse(v.array(stickerRefSchema), JSON.parse(readFileSync(catalogPath, 'utf8')))
+  const seen = new Set<string>()
+  const pack: StickerMeta[] = []
+  for (const item of items) {
+    const key = item.id.toLowerCase()
+    const file = `${item.id}.gif`
+    if (seen.has(key) || !isStickerFile(lstatSync(join(dir, file), { throwIfNoEntry: false })))
+      continue
+    seen.add(key)
+    pack.push({ ...item, file })
+  }
+  if (!pack.length)
+    throw new Error('Sticker directory has no matching GIF files')
+  return pack
+}
+
+/** 即使 GIF 在启动后被替换，读取时也不跟随文件名指向的符号链接。 */
+export async function readStickerGif(dir: string, file: string) {
+  if (!file.endsWith('.gif') || !v.is(stickerId, file.slice(0, -4)))
+    return
+  try {
+    const handle = await open(join(dir, file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = await handle.stat()
+      if (!isStickerFile(stat))
+        return
+      // Read at most one extra byte to detect growth after stat.
+      const buffer = Buffer.alloc(stat.size + 1)
+      let length = 0
+      while (length < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, length, buffer.length - length)
+        if (!bytesRead)
+          break
+        length += bytesRead
+      }
+      if (length > 0 && length <= stat.size)
+        return buffer.subarray(0, length)
+    }
+    finally {
+      await handle.close()
+    }
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** 只移除末尾连续的有效格式标记，并选择其中最后一个已登记的表情。 */
+export function extractSticker(text: string, stickers: StickerMeta[]): { text: string, sticker: StickerMeta | null } {
+  let sticker: StickerMeta | null = null
+  let end = text.length
+  let lineStart = end
+  while (end > 0) {
+    const tagEnd = skipTagWhitespace(text, end)
+    if (text[tagEnd - 1] !== ']')
+      break
+    // Limit the match to the last bracket pair and scan each tag line only once.
+    const start = text.lastIndexOf('[', tagEnd - 1)
+    if (start < 0 || text[start - 1] === '\\')
+      break
+    const match = tagPattern.exec(text.slice(start, tagEnd))
+    if (!match)
+      break
+    if (start < lineStart) {
+      lineStart = start
+      while (lineStart > 0 && text[lineStart - 1] !== '\n' && text[lineStart - 1] !== '\r')
+        lineStart--
+      if (/^(?: {4}| {0,3}\t)/.test(text.slice(lineStart, lineStart + 4)))
+        break
+    }
+    if (!sticker) {
+      const key = match[1].trim().toLowerCase()
+      sticker = stickers.find(item => item.id.toLowerCase() === key)
+        ?? stickers.find(item => item.label.toLowerCase() === key)
+        ?? null
+    }
+    end = skipTagWhitespace(text, start)
+  }
+  return { text: text.slice(0, end), sticker }
+}
+
+/** 构造可供模型选择的紧凑表情包目录。 */
+export function formatStickerPrompt(stickers: StickerMeta[]): string {
+  if (!stickers.length)
+    return ''
+  const list = stickers.map(item => `${item.id}:${item.label}`).join('、')
+  return `\n可用表情包（仅在情绪合适、能增强聊天感时末尾附一个 [表情:编号]，不要每条都发，不可自造编号）：${list}`
+}

@@ -125,6 +125,9 @@ async function verifyBrowser(origin, key, stageDir, releaseReply, signal) {
     await composer.fill('下一条草稿')
     releaseReply()
     await page.getByText('浏览器本轮回复。', { exact: true }).waitFor({ timeout: 5000 })
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('img.sticker')).some(image =>
+      image.getAttribute('src') === 'stickers/001.gif' && image.complete && image.naturalWidth === 1 && image.naturalHeight === 1,
+    ))
     assert.equal(await composer.inputValue(), '下一条草稿')
     if (reportDir)
       await page.screenshot({ path: join(reportDir, 'assistant.png'), fullPage: true })
@@ -135,7 +138,7 @@ async function verifyBrowser(origin, key, stageDir, releaseReply, signal) {
     assert.equal(await page.getByLabel('访问密钥').isVisible(), true)
     assert.deepEqual(errors, [])
     passed = true
-    console.info('Chromium smoke: rejected invalid key, verified the delayed reply, preserved draft and locked.')
+    console.info('Chromium smoke: rejected invalid key, verified the delayed reply and loaded sticker, preserved draft and locked.')
   }
   catch (error) {
     if (reportDir && page)
@@ -179,7 +182,7 @@ async function main() {
       assert.ok(['本地测试', '浏览器链路'].includes(question), 'Unexpected model question')
       if (question === '浏览器链路')
         await browserReply.promise
-      const content = question === '浏览器链路' ? '浏览器本轮回复。' : '本地模型协议夹具回复。'
+      const content = question === '浏览器链路' ? '浏览器本轮回复。 [表情:001]' : '本地模型协议夹具回复。'
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }],
         usage: { prompt_tokens: 15, completion_tokens: 2, total_tokens: 17 },
@@ -214,9 +217,15 @@ async function main() {
     await requireFreePort(19077)
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
     const config = join(dir, 'assistant.json')
+    const stickerDir = join(dir, 'stickers')
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+    mkdirSync(stickerDir)
+    writeFileSync(join(stickerDir, 'catalog.json'), JSON.stringify([{ id: '001', label: '挥手' }]))
+    writeFileSync(join(stickerDir, '001.gif'), gif)
     writeFileSync(config, JSON.stringify({
       port: 18769,
       stageDir,
+      stickerDir,
       dbPath: join(dir, 'assistant.sqlite'),
       principals: [{ id: 'owner', key }],
       model: { baseUrl: `http://127.0.0.1:${upstream.address().port}/v1`, key: 'fixture-model-key', model: 'fixture-model' },
@@ -259,6 +268,14 @@ http://127.0.0.1:19077 {
     })
     assert.equal(unauthorized.status, 401)
     await verifyGateway(origin, abort.signal)
+    for (const [file, status] of [['001.gif', 200], ['unregistered.gif', 404]]) {
+      const response = await fetch(`${url}stickers/${file}`, { signal: abort.signal, redirect: 'error' })
+      assert.equal(response.status, status, `Unexpected sticker status for ${file}`)
+      if (status === 200) {
+        assert.equal(response.headers.get('content-type'), 'image/gif')
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), gif)
+      }
+    }
     if (stageDir)
       await verifyStage(new URL('/airi/', origin), abort.signal)
     const reply = await fetch(`${url}api/turns`, {
@@ -270,7 +287,7 @@ http://127.0.0.1:19077 {
     })
     assert.equal(reply.status, 200)
     assert.equal((await reply.json()).turn.answer, '本地模型协议夹具回复。')
-    console.info('Local relay smoke: HTML, assets, authentication, gateway isolation and model HTTP protocol passed.')
+    console.info('Local relay smoke: HTML, assets, stickers, authentication, gateway isolation and model HTTP protocol passed.')
     if (process.env.AIRI_SMOKE_CHROMIUM)
       await verifyBrowser(origin, key, stageDir, browserReply.resolve, abort.signal)
     abort.signal.throwIfAborted()
