@@ -94,7 +94,12 @@ async function verifyBrowser(origin, key, stageDir, releaseReply, signal) {
     })
     if (stageDir) {
       assert.equal((await page.goto(`${origin}/airi/`))?.status(), 200)
-      await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active), null, { timeout: 45000 })
+      // waitForFunction 会把异步谓词返回的 Promise 当成真值，必须先等查询结果。
+      const activationDeadline = performance.now() + 45000
+      while (await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state) !== 'activated') {
+        assert.ok(performance.now() < activationDeadline, 'Stage service worker did not activate')
+        await delay(100, undefined, { signal })
+      }
       assert.equal((await page.reload())?.status(), 200)
       await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated', null, { timeout: 5000 })
       await page.locator('.startup-covered-content:not([inert])').waitFor({ state: 'attached', timeout: 45000 })

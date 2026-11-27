@@ -222,6 +222,19 @@ it.skipIf(!process.env.AIRI_SMOKE_CHROMIUM).for(['SIGINT', 'SIGTERM'])('cleans f
   }
 })
 
+it.skipIf(!process.env.AIRI_SMOKE_CHROMIUM)('waits for Stage activation without a worker claiming existing pages', async (t) => {
+  const f = fixture(t)
+  f.env.AIRI_SMOKE_CHROMIUM = process.env.AIRI_SMOKE_CHROMIUM
+  f.env.AIRI_SMOKE_STAGE_DIR = f.stage
+  writeFileSync(join(f.stage, 'index.html'), '<main class="startup-covered-content"></main><script type="module" src="/airi/entry.js"></script>')
+  writeFileSync(join(f.stage, 'entry.js'), `navigator.serviceWorker.register('/airi/sw.js')`)
+  writeFileSync(join(f.stage, 'sw.js'), `
+self.addEventListener('activate', event => event.waitUntil(new Promise(resolve => setTimeout(resolve, 6000))))
+`)
+  const result = await f.start()
+  assert.equal(result.code, 0, result.stderr)
+}, 14000)
+
 it.skipIf(!process.env.AIRI_SMOKE_CHROMIUM)('keeps the assistant separate under an active Stage worker', async (t) => {
   const f = fixture(t)
   f.env.AIRI_SMOKE_CHROMIUM = process.env.AIRI_SMOKE_CHROMIUM
