@@ -14,7 +14,15 @@ export type StickerRef = v.InferOutput<typeof stickerRefSchema>
 
 export interface StickerMeta extends StickerRef {
   file: string
+  category?: string
+  meaning?: string
 }
+
+const stickerCatalogEntrySchema = v.object({
+  ...stickerRefSchema.entries,
+  category: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(24))),
+  meaning: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(80))),
+})
 
 const MAX_STICKER_BYTES = 2 * 1024 * 1024
 const tagPattern = /^\[(?:表情|sticker)[ \t]*[:：]([^[\]\r\n]{1,40})\]$/iu
@@ -36,16 +44,21 @@ export function loadStickerPack(dir: string): StickerMeta[] {
   const catalogPath = join(dir, 'catalog.json')
   if (!lstatSync(catalogPath, { throwIfNoEntry: false })?.isFile())
     throw new Error('Sticker directory is missing catalog.json')
-  const items = v.parse(v.array(stickerRefSchema), JSON.parse(readFileSync(catalogPath, 'utf8')))
+  const items = v.parse(v.array(stickerCatalogEntrySchema), JSON.parse(readFileSync(catalogPath, 'utf8')))
   const seen = new Set<string>()
   const pack: StickerMeta[] = []
-  for (const item of items) {
-    const key = item.id.toLowerCase()
-    const file = `${item.id}.gif`
+  for (const { id, label, category, meaning } of items) {
+    const key = id.toLowerCase()
+    const file = `${id}.gif`
     if (seen.has(key) || !isStickerFile(lstatSync(join(dir, file), { throwIfNoEntry: false })))
       continue
     seen.add(key)
-    pack.push({ ...item, file })
+    const sticker: StickerMeta = { id, label, file }
+    if (category)
+      sticker.category = category
+    if (meaning && meaning !== label)
+      sticker.meaning = meaning
+    pack.push(sticker)
   }
   if (!pack.length)
     throw new Error('Sticker directory has no matching GIF files')
@@ -117,10 +130,19 @@ export function extractSticker(text: string, stickers: StickerMeta[]): { text: s
   return { text: text.slice(0, end), sticker }
 }
 
-/** 构造可供模型选择的紧凑表情包目录。 */
+/** 生成用于模型系统提示词的表情选择规则和分类目录。 */
 export function formatStickerPrompt(stickers: StickerMeta[]): string {
   if (!stickers.length)
     return ''
-  const list = stickers.map(item => `${item.id}:${item.label}`).join('、')
-  return `\n可用表情包（仅在情绪合适、能增强聊天感时末尾附一个 [表情:编号]，不要每条都发，不可自造编号）：${list}`
+  const list = Array.from(Map.groupBy(stickers, item => item.category ?? '未分类'), ([category, items]) => {
+    const entries = items.map(({ id, label, meaning }) => `${id}:${label}${meaning && meaning !== label ? `(${meaning})` : ''}`)
+    return `${category}：${entries.join('、')}`
+  }).join('\n')
+  return `
+表情选择规则：
+1. 纯知识讲解、长篇史料或诗词解读、指令查询，或语气平实严肃时，默认不发表情。只有回复末尾有明确的情绪落点才考虑发送，例如嘴硬抖包袱、吐槽、安慰、庆祝、摸鱼打趣、道早晚安。
+2. 先判断回复末尾表达的情绪，再到对应分类挑语义高度贴合的一张。找不到就不发。知识讲解和严肃问答禁止用「收到！」「好的」「开心」等万能表情凑数。
+3. 最多在整段回复最末尾附一个 [表情:编号]。不要连发，不要自造编号。
+可用表情包：
+${list}`
 }

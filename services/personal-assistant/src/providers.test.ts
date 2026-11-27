@@ -7,7 +7,10 @@ import { expect, it } from 'vitest'
 
 import { makeModel } from './providers'
 
-it.each([undefined, [{ id: '002', label: '开心', file: '002.gif' }]])('sends Chat Completions configuration and the optional sticker catalog (%j)', async (stickers) => {
+it.each([
+  { stickers: undefined },
+  { stickers: [{ id: '002', label: '开心', file: '002.gif', category: '情绪状态', meaning: '分享喜悦' }] },
+])('makeModel sends Chat Completions configuration and the optional sticker catalog ($stickers)', async ({ stickers }) => {
   let received: { path: string | undefined, authorization: string | undefined, body: unknown } | undefined
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []
@@ -30,7 +33,7 @@ it.each([undefined, [{ id: '002', label: '开心', file: '002.gif' }]])('sends C
     expect(received).toMatchObject({ path: '/gateway/v1/chat/completions', authorization: 'Bearer fixture-provider-key', body: { model: 'fixture-model', max_tokens: 1500 } })
     expect(JSON.stringify(received?.body)).not.toContain('fixture-provider-key')
     if (stickers)
-      expect(received?.body).toMatchObject({ messages: [{ role: 'system', content: expect.stringContaining('002:开心') }, { role: 'user' }] })
+      expect(received?.body).toMatchObject({ messages: [{ role: 'system', content: expect.stringContaining('情绪状态：002:开心(分享喜悦)') }, { role: 'user' }] })
     else
       expect(JSON.stringify(received?.body)).not.toContain('[表情:编号]')
   }

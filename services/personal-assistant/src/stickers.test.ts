@@ -24,7 +24,7 @@ describe('sticker pack', () => {
     const dir = mkdtempSync(join(tmpdir(), 'airi-stickers-test-'))
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
     writeFileSync(join(dir, 'catalog.json'), JSON.stringify([
-      { id: '002', label: '开心', meaning: { unused: true }, category: '情绪' },
+      { id: '002', label: '开心' },
       { id: '002', label: '重复表情' },
       { id: '066', label: '同名目录' },
       { id: '099', label: '缺失图' },
@@ -35,6 +35,40 @@ describe('sticker pack', () => {
 
     symlinkSync('002.gif', join(dir, 'alias.gif'))
     expect(() => loadStickerPack(dir)).toThrow(/symbolic links/)
+  })
+
+  it('loadStickerPack trims optional metadata and omits redundant meaning', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'airi-stickers-test-'))
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+    const entries = [
+      { id: '001', label: '委屈', category: ' 情绪状态 ', meaning: ' 嘴硬但委屈 ' },
+      { id: '002', label: ' 开心 ', category: '情绪状态', meaning: ' 开心 ' },
+      { id: '035', label: '好家伙' },
+      { id: '036', label: '晚安', category: ' ', meaning: ' ' },
+    ]
+    writeFileSync(join(dir, 'catalog.json'), JSON.stringify(entries))
+    for (const { id } of entries)
+      writeFileSync(join(dir, `${id}.gif`), 'GIF89a')
+
+    expect(loadStickerPack(dir)).toStrictEqual([
+      { id: '001', label: '委屈', file: '001.gif', category: '情绪状态', meaning: '嘴硬但委屈' },
+      { ...pack[0], category: '情绪状态' },
+      pack[1],
+      { id: '036', label: '晚安', file: '036.gif' },
+    ])
+  })
+
+  it.each([['category', 24], ['meaning', 80]] as const)('loadStickerPack limits the length of %s after trimming', (field, maxLength) => {
+    const dir = mkdtempSync(join(tmpdir(), 'airi-stickers-test-'))
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+    const catalogPath = join(dir, 'catalog.json')
+    writeFileSync(join(dir, '002.gif'), 'GIF89a')
+    const limit = '长'.repeat(maxLength)
+    writeFileSync(catalogPath, JSON.stringify([{ id: '002', label: '开心', [field]: ` ${limit} ` }]))
+    expect(loadStickerPack(dir)).toStrictEqual([{ ...pack[0], [field]: limit }])
+
+    writeFileSync(catalogPath, JSON.stringify([{ id: '002', label: '开心', [field]: `${limit}长` }]))
+    expect(() => loadStickerPack(dir)).toThrow()
   })
 
   it('rejects empty and oversized GIFs at load and after replacement', async () => {
@@ -59,11 +93,33 @@ describe('sticker pack', () => {
     expect(() => loadStickerPack(dir)).toThrow(/no matching GIF files/)
   })
 
-  it('lists registered IDs and labels and tells the model to select at most one', () => {
-    expect(formatStickerPrompt(pack)).toContain('[表情:编号]')
-    expect(formatStickerPrompt(pack)).toContain('002:开心、035:好家伙')
-    expect(formatStickerPrompt(pack)).not.toContain('.gif')
+  it('formatStickerPrompt groups entries and shows only distinct meanings', () => {
+    const prompt = formatStickerPrompt([
+      { ...pack[0], category: '情绪状态', meaning: '开心' },
+      pack[1],
+      { id: '009', label: '收到！', file: '009.gif', category: '日常回应', meaning: '确认已收到消息' },
+      { id: '001', label: '委屈', file: '001.gif', category: '情绪状态', meaning: '嘴硬但委屈' },
+      { id: '036', label: '晚安', file: '036.gif' },
+    ])
+    expect(prompt.split('\n')).toEqual(expect.arrayContaining([
+      '情绪状态：002:开心、001:委屈(嘴硬但委屈)',
+      '日常回应：009:收到！(确认已收到消息)',
+      '未分类：035:好家伙、036:晚安',
+    ]))
+    expect(prompt).not.toContain('002:开心(开心)')
+    expect(prompt).not.toContain('.gif')
     expect(formatStickerPrompt([])).toBe('')
+  })
+
+  it('formatStickerPrompt requires a close emotional match before selecting one sticker', () => {
+    const prompt = formatStickerPrompt(pack)
+    expect(prompt).toContain('纯知识讲解、长篇史料或诗词解读、指令查询，或语气平实严肃时，默认不发表情')
+    expect(prompt).toContain('只有回复末尾有明确的情绪落点才考虑发送')
+    expect(prompt).toContain('先判断回复末尾表达的情绪，再到对应分类挑语义高度贴合的一张')
+    expect(prompt).toContain('找不到就不发')
+    expect(prompt).toContain('知识讲解和严肃问答禁止用「收到！」「好的」「开心」等万能表情凑数')
+    expect(prompt).toContain('最多在整段回复最末尾附一个 [表情:编号]')
+    expect(prompt).toContain('不要连发，不要自造编号')
   })
 
   it('extracts the last registered tail sticker by id or label', () => {

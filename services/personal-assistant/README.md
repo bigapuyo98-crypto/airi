@@ -21,7 +21,14 @@ Use Node 24.22.1 or later in the Node 24 line. Put the JSON config and SQLite fi
 | `publicOrigin` | Optional HTTPS origin, such as `https://example.com`, with no path, query, fragment, or credentials. DingTalk uses it if media upload fails. |
 | `port` | Defaults to `18765`, on local loopback only. |
 
-A sticker pack has a `catalog.json` array and a GIF named `<id>.gif` for each entry. Each entry has an `id` and `label`. The service ignores other fields. IDs contain 1 to 32 ASCII letters, digits, underscores, or hyphens. GIFs must contain data and cannot exceed 2 MiB each. The service rejects symbolic links in the pack. Registered GIFs are public so that DingTalk can fetch them. Do not put private images in the pack.
+A sticker pack has a `catalog.json` array and a GIF named `<id>.gif` for each entry. Each entry has an `id` and `label`. IDs contain 1 to 32 ASCII letters, digits, underscores, or hyphens. GIFs must contain data and cannot exceed 2 MiB each. The service rejects symbolic links in the pack. Registered GIFs are public so that DingTalk can fetch them. Do not put private images in the pack.
+
+`category` and `meaning` are optional strings. The service trims both fields before it checks their lengths.
+
+- `category`: Up to 24 characters. The model prompt lists stickers by category. Entries with no category or a blank category share one list.
+- `meaning`: Up to 80 characters. The prompt adds it in parentheses after the label if it is not blank and differs from the label.
+
+The prompt asks the model to match the sticker to the emotion at the end of the reply. For factual or serious replies, the default is no sticker.
 
 The web page stores its access key in memory until it is locked or closed. `/记住 text`, `/记忆` and `/忘记 id` change the long-term memory list, not the chat archive. Search and notes use the retrieved material for the current answer. They do not update memories. Knowledge lookup is a small text collection, not a document importer.
 
