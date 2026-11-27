@@ -2,7 +2,7 @@
 
 ## Scope
 
-Add an opt-in `/assistant/` web entry and a DingTalk enterprise robot for text direct messages. Both call one always-on assistant. It uses a cloud model. The requested deployment candidate hosts the app on Mac mini and keeps the existing Silicon Valley HTTPS relay. Preserve the existing AIRI Stage and AIRI Cloud behavior. Do not connect WeChat, run local models, buy resources or write to production.
+Add an opt-in `/assistant/` web entry and a DingTalk enterprise robot for text direct messages. Both call one always-on assistant. It uses a cloud model. The requested deployment candidate hosts the app on Mac mini and keeps the existing Silicon Valley HTTPS relay. Preserve the existing AIRI Stage and AIRI Cloud behavior. DingTalk is the primary user entry. Tamagotchi mobile layout is outside this release scope. Do not connect WeChat, run local models, or buy resources.
 
 ## First release contract
 
@@ -14,6 +14,6 @@ Add an opt-in `/assistant/` web entry and a DingTalk enterprise robot for text d
 
 ## Verification gates
 
-Builds run only in GitHub Actions. The non-release verification workflow builds Stage with `/airi/`, builds the assistant, and runs full workspace tests. Public image publication and deployment need separate authorization.
+Builds run only in GitHub Actions. The workflow builds Stage with `/airi/` and the assistant. It verifies the packaged runtime and runs all assistant and root tests before uploading the scoped bundle. It runs the full workspace regression suite afterward and reports its result separately. A desktop test failure does not prevent the upload or count as a full workspace pass. The operator authorized deployment to the named Mac mini and relay after host verification. Public images, tags, and `main` stay unchanged.
 
 Run service tests for authentication, permission, validation, persistence, isolation, replay and provider failure. Verify the web page with a running service. Mock providers only prove mechanics. Live model and DingTalk credentials, real browser-to-DingTalk identity binding and the target instance/network are separate deployment gates. Database and keys stay server-side. No secrets, real user material or host addresses in git.

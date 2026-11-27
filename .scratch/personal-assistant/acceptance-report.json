@@ -5,32 +5,37 @@
     {
       "id": "assistant-contract",
       "status": "PASS",
-      "evidence": "The ordinary Vitest suite passed 16/16. The clean unit test directory had no dist. Type checking exited 0. The build from the current dev source must run on GitHub Actions."
+      "evidence": "The ordinary Vitest suite passed 16/16, including in a directory without dist. GitHub run 45974961748 passed assistant type checking and build."
     },
     {
       "id": "local-relay-browser",
       "status": "PASS",
-      "evidence": "The dedicated smoke suite passed 12/12 with Caddy and Chromium. It used the earlier assistant build, a generated Stage fixture, and a loopback model. Tests reject wrong paths, ports in use, POST interception, assistant entry redirects in HTTP and Chromium, HTTP 503, and render failures. They also check worker isolation and cleanup after browser-start SIGINT and SIGTERM."
+      "evidence": "The dedicated smoke suite passed 13/13 locally with Caddy and Chromium. It used the earlier assistant build, a generated Stage fixture, and a loopback model. Tests reject wrong paths, ports in use, POST interception, assistant entry redirects in HTTP and Chromium, HTTP 503, and render failures. They also check worker isolation and cleanup after browser-start SIGINT and SIGTERM."
     },
     {
       "id": "repository-regressions",
-      "status": "BLOCKED",
-      "evidence": "Root scripts passed 121/121. The previous local frozen install timed out. The full workspace suite and a real Stage build remain unverified. The non-release GitHub Actions workflow owns those checks."
+      "status": "FAIL",
+      "evidence": "Run 45974961748 passed 121/121 root tests and both API shards. The billing migration passed in 3354 ms. The remaining workspace run passed 77 of 78 Turbo tasks. Tamagotchi reported 1283 passed, one failed, and three skipped. Its mobile input measured 250.0625 px instead of 238 px after the send action appeared. No Tamagotchi source or test changed."
+    },
+    {
+      "id": "github-build-and-browser",
+      "status": "PASS",
+      "evidence": "Run 45974961748 passed the frozen install, full lint, Stage /airi/ and assistant builds, 13 Linux smoke regressions, and the browser check against both real builds. Screenshot artifact https://github.com/bigapuyo98-crypto/airi/actions/runs/45974961748/artifacts/15187895570 contains stage.png and assistant.png. The model was a loopback fixture."
     },
     {
       "id": "quality",
       "status": "FAIL",
-      "evidence": "Scoped ESLint, oxlint, actionlint, and git diff --check exited 0. Dryer found no duplicate candidates at 0.8. Targeted mutator checks killed all selected identity, replay, and database path mutants; smoke mutation testing was not run. Crapper measured a threshold failure: runtime 132.0 and smoke script 306.0, threshold 10. Unit coverage excludes browser and subprocess execution."
+      "evidence": "Scoped ESLint, oxlint, actionlint, and git diff --check exited 0. Dryer found no duplicate candidates at 0.8. Targeted mutator checks killed all selected identity, replay, and database path mutants; smoke mutation testing was not run. Crapper measured a runtime score of 132.0 against a threshold of 10. The earlier smoke script score was 306.0. Unit coverage excludes browser and subprocess execution."
     },
     {
       "id": "github-dev-verification",
-      "status": "NOT_RUN",
-      "evidence": "The non-release workflow passed static validation. This record precedes its first dev push. Read the run and artifact for the pushed commit before changing this criterion to PASS."
+      "status": "FAIL",
+      "evidence": "Run https://github.com/bigapuyo98-crypto/airi/actions/runs/45974961748 on 0c1e70f4ec010ff0dd5c88978d72976b9fa86f44 completed with failure in the full workspace test step. The workflow skipped the verified build artifact upload. The issue records both prior runs."
     },
     {
       "id": "production-release",
-      "status": "NOT_RUN",
-      "evidence": "The relay candidate port is user-confirmed. No DNS, production Caddy, or SSH tunnel changed. Target host port ownership, a real model and DingTalk account, live route preservation, and restart recovery were not verified."
+      "status": "BLOCKED",
+      "evidence": "The operator authorized deployment and live tests. Mac mini host verification failed because its ED25519 key is not trusted. The existing relay rejected the available SSH user. No production writes or live model and DingTalk calls ran. The existing gateway still returns 401 JSON at /v1/models."
     }
   ]
 }
