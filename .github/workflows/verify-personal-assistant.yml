@@ -73,7 +73,10 @@ jobs:
           NODE_OPTIONS: --no-experimental-webstorage
         run: |
           pnpm run test:root
-          pnpm run test:run
+          # 沿用 ci.yml 的 API 分片，避免与其他工作区同时运行。
+          pnpm exec turbo run test:run -F @proj-airi/api-server -- --shard=1/2
+          pnpm exec turbo run test:run -F @proj-airi/api-server -- --shard=2/2
+          pnpm exec turbo run test:run -F '!@proj-airi/api-server' --concurrency=2
 
       - name: Save browser captures
         if: always()
