@@ -1,0 +1,36 @@
+{
+  "baseline": "894f7913a6d2a68c0ab4285fc2a97f119f8a6546",
+  "verdict": "BLOCKED",
+  "criteria": [
+    {
+      "id": "assistant-contract",
+      "status": "PASS",
+      "evidence": "The ordinary Vitest suite passed 16/16. The clean unit test directory had no dist. Type checking exited 0. The build from the current dev source must run on GitHub Actions."
+    },
+    {
+      "id": "local-relay-browser",
+      "status": "PASS",
+      "evidence": "The dedicated smoke suite passed 12/12 with Caddy and Chromium. It used the earlier assistant build, a generated Stage fixture, and a loopback model. Tests reject wrong paths, ports in use, POST interception, assistant entry redirects in HTTP and Chromium, HTTP 503, and render failures. They also check worker isolation and cleanup after browser-start SIGINT and SIGTERM."
+    },
+    {
+      "id": "repository-regressions",
+      "status": "BLOCKED",
+      "evidence": "Root scripts passed 121/121. The previous local frozen install timed out. The full workspace suite and a real Stage build remain unverified. The non-release GitHub Actions workflow owns those checks."
+    },
+    {
+      "id": "quality",
+      "status": "FAIL",
+      "evidence": "Scoped ESLint, oxlint, actionlint, and git diff --check exited 0. Dryer found no duplicate candidates at 0.8. Targeted mutator checks killed all selected identity, replay, and database path mutants; smoke mutation testing was not run. Crapper measured a threshold failure: runtime 132.0 and smoke script 306.0, threshold 10. Unit coverage excludes browser and subprocess execution."
+    },
+    {
+      "id": "github-dev-verification",
+      "status": "NOT_RUN",
+      "evidence": "The non-release workflow passed static validation. This record precedes its first dev push. Read the run and artifact for the pushed commit before changing this criterion to PASS."
+    },
+    {
+      "id": "production-release",
+      "status": "NOT_RUN",
+      "evidence": "The relay candidate port is user-confirmed. No DNS, production Caddy, or SSH tunnel changed. Target host port ownership, a real model and DingTalk account, live route preservation, and restart recovery were not verified."
+    }
+  ]
+}
