@@ -158,6 +158,7 @@ async function main() {
   const dir = mkdtempSync(join(tmpdir(), 'airi-relay-smoke-'))
   const key = randomBytes(24).toString('base64url')
   const stageDir = process.env.AIRI_SMOKE_STAGE_DIR
+  const runtimeDir = process.env.AIRI_SMOKE_RUNTIME_DIR ?? fileURLToPath(new URL('../', import.meta.url))
   const browserReply = Promise.withResolvers()
   const abort = new AbortController()
   const interrupt = () => abort.abort(new Error('Smoke test interrupted'))
@@ -220,7 +221,7 @@ async function main() {
       principals: [{ id: 'owner', key }],
       model: { baseUrl: `http://127.0.0.1:${upstream.address().port}/v1`, key: 'fixture-model-key', model: 'fixture-model' },
     }), { mode: 0o600 })
-    const relay = new URL('../deploy/relay.caddy', import.meta.url)
+    const relay = join(runtimeDir, 'deploy/relay.caddy')
     const caddyfile = join(dir, 'Caddyfile')
     writeFileSync(caddyfile, `{
   admin off
@@ -229,7 +230,7 @@ async function main() {
 http://127.0.0.1:19077 {
   bind 127.0.0.1
   route {
-    import ${JSON.stringify(fileURLToPath(relay))}
+    import ${JSON.stringify(relay)}
     header Content-Type application/json
     header X-Airi-Smoke-Gateway retained
     respond /v1/models \`{"fixture":"models"}\` 401
@@ -238,7 +239,7 @@ http://127.0.0.1:19077 {
   }
 }
 `)
-    run(process.execPath, [fileURLToPath(new URL('../dist/main.mjs', import.meta.url))], { ...process.env, AIRI_ASSISTANT_CONFIG: config })
+    run(process.execPath, [join(runtimeDir, 'dist/main.mjs')], { ...process.env, AIRI_ASSISTANT_CONFIG: config })
     assert.equal((await ready('http://127.0.0.1:18769/airi/assistant/', children, abort.signal)).status, 200)
     run('caddy', ['run', '--config', caddyfile, '--adapter', 'caddyfile'], { ...process.env, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir })
     const origin = 'http://127.0.0.1:19077'

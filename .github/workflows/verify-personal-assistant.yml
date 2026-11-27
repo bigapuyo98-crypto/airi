@@ -58,25 +58,38 @@ jobs:
           pnpm -F @proj-airi/personal-assistant run build
           pnpm -F @proj-airi/stage-web run build --base=/airi/
 
-      - name: Verify relay and browser against the build
+      - name: Assemble the Mac mini runtime bundle
+        run: |
+          bundle="$RUNNER_TEMP/airi-bundle"
+          pnpm -F @proj-airi/personal-assistant deploy --prod --legacy --no-optional "$bundle/assistant"
+          cp -a services/personal-assistant/{dist,web,deploy} "$bundle/assistant/"
+          cp -a apps/stage-web/dist "$bundle/stage"
+          if find "$bundle/assistant/node_modules" -type f -name '*.node' -print -quit | grep -q .; then
+            echo 'The Mac mini bundle must not contain Linux native addons.' >&2
+            exit 1
+          fi
+
+      - name: Verify relay and browser against the packaged runtime
         env:
-          AIRI_SMOKE_STAGE_DIR: ${{ github.workspace }}/apps/stage-web/dist
+          AIRI_SMOKE_STAGE_DIR: ${{ runner.temp }}/airi-bundle/stage
           AIRI_SMOKE_REPORT_DIR: ${{ github.workspace }}/smoke-report
         run: |
           export AIRI_SMOKE_CHROMIUM="$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')"
           test -x "$AIRI_SMOKE_CHROMIUM"
           pnpm -F @proj-airi/personal-assistant run test:smoke
-          node services/personal-assistant/test/relay-smoke.mjs
+          AIRI_SMOKE_RUNTIME_DIR="$RUNNER_TEMP/airi-bundle/assistant" node services/personal-assistant/test/relay-smoke.mjs
 
-      - name: Run root and workspace tests
-        env:
-          NODE_OPTIONS: --no-experimental-webstorage
+      - name: Run root and assistant unit tests
         run: |
           pnpm run test:root
-          # 沿用 ci.yml 的 API 分片，避免与其他工作区同时运行。
-          pnpm exec turbo run test:run -F @proj-airi/api-server -- --shard=1/2
-          pnpm exec turbo run test:run -F @proj-airi/api-server -- --shard=2/2
-          pnpm exec turbo run test:run -F '!@proj-airi/api-server' --concurrency=2
+          pnpm -F @proj-airi/personal-assistant run test:run
+
+      - name: Archive the verified runtime
+        run: |
+          cd "$RUNNER_TEMP"
+          tar -C airi-bundle -czf "airi-${GITHUB_SHA}.tar.gz" \
+            assistant/package.json assistant/dist assistant/web assistant/deploy assistant/node_modules stage
+          sha256sum "airi-${GITHUB_SHA}.tar.gz" > "airi-${GITHUB_SHA}.tar.gz.sha256"
 
       - name: Save browser captures
         if: always()
@@ -87,13 +100,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Save verified build outputs
+      - name: Save scoped deployment bundle
         uses: actions/upload-artifact@v7
         with:
           name: airi-personal-assistant-${{ github.sha }}
           path: |
-            apps/stage-web/dist/
-            services/personal-assistant/dist/
-            services/personal-assistant/web/
+            ${{ runner.temp }}/airi-${{ github.sha }}.tar.gz
+            ${{ runner.temp }}/airi-${{ github.sha }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 7
+
+      - name: Run whole-workspace regressions
+        env:
+          NODE_OPTIONS: --no-experimental-webstorage
+        run: |
+          pnpm exec turbo run test:run -F @proj-airi/api-server -- --shard=1/2
+          pnpm exec turbo run test:run -F @proj-airi/api-server -- --shard=2/2
+          pnpm exec turbo run test:run -F '!@proj-airi/api-server' --concurrency=2
