@@ -9,6 +9,57 @@ import { loadConfig } from './config'
 const principals = [{ id: 'fixture', key: 'test-key-that-is-long-enough-only-fixture' }]
 const model = { baseUrl: 'https://example.com/v1', key: 'fixture', model: 'fixture' }
 
+it('loads optional principal context exclusions without changing raw message IDs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'airi-config-test-'))
+  try {
+    const config = join(dir, 'assistant.json')
+    const contextExclusions = [
+      { channel: 'web', id: ' ' },
+      { channel: 'dingtalk', id: ` ${'x'.repeat(198)} ` },
+      ...Array.from({ length: 48 }, (_, index) => ({ channel: 'web', id: `fixture-${index}` })),
+    ]
+    writeFileSync(config, JSON.stringify({
+      dbPath: join(dir, 'assistant.sqlite'),
+      principals: [
+        { ...principals[0], contextExclusions },
+        { id: 'empty-list', key: `${principals[0].key}-empty`, contextExclusions: [] },
+        { id: 'no-list', key: `${principals[0].key}-absent` },
+      ],
+      model,
+    }))
+    expect(loadConfig(config).principals.map(principal => principal.contextExclusions)).toEqual([contextExclusions, [], undefined])
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('rejects invalid principal context exclusions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'airi-config-test-'))
+  try {
+    const config = join(dir, 'assistant.json')
+    const options = { dbPath: join(dir, 'assistant.sqlite'), model }
+    const entry = { channel: 'web', id: 'fixture-turn' }
+    for (const [label, contextExclusions] of Object.entries({
+      'null list': null,
+      'object instead of list': entry,
+      'non-object entry': ['fixture-turn'],
+      'unknown channel': [{ ...entry, channel: 'Web' }],
+      'non-string ID': [{ ...entry, id: 1 }],
+      'empty ID': [{ ...entry, id: '' }],
+      'oversized ID': [{ ...entry, id: 'x'.repeat(201) }],
+      'unexpected key': [{ ...entry, extra: true }],
+      'oversized list': Array.from({ length: 51 }, (_, index) => ({ ...entry, id: `fixture-${index}` })),
+    })) {
+      writeFileSync(config, JSON.stringify({ ...options, principals: [{ ...principals[0], contextExclusions }] }))
+      expect(() => loadConfig(config), label).toThrow('Invalid assistant configuration')
+    }
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('rejects private data paths inside the served Stage directory', () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'airi-config-test-')))
   try {

@@ -12,6 +12,7 @@ Use Node 24.22.1 or later in the Node 24 line. Put the JSON config and SQLite fi
 | `model` | Object with `baseUrl`, `key` and `model`. Point `baseUrl` to the actual Chat Completions API base, not the AIRI web URL. |
 | `principals` | Array of `{ "id": "owner", "key": "<random access key>" }` records. The `id` owns history and memories. Do not reuse an ID for a different person. |
 | `principals[].dingtalk` | Optional `{ "corpId": "<senderCorpId>", "staffId": "<senderStaffId>" }` for a direct-message identity. |
+| `principals[].contextExclusions` | Optional array of up to 50 entries, such as `[{ "channel": "web", "id": "fixture-turn-17" }]`. The `channel` is `web` or `dingtalk`. |
 | `dingtalk` | Set `clientId` and `clientSecret` when one or more principals use DingTalk. Use an enterprise bot in Stream mode. |
 | `persona` | Optional server-side character and response style. |
 | `tavilyKey` | Optional key for `/搜索 query`. Only the explicit query goes to Tavily. |
@@ -20,6 +21,10 @@ Use Node 24.22.1 or later in the Node 24 line. Put the JSON config and SQLite fi
 | `stickerDir` | Absolute path to an optional read-only sticker pack. It must be separate from `stageDir`. Keep the config and database outside both directories. |
 | `publicOrigin` | Optional HTTPS origin, such as `https://example.com`, with no path, query, fragment, or credentials. DingTalk uses it if media upload fails. |
 | `port` | Defaults to `18765`, on local loopback only. |
+
+For each exclusion, use the channel and exact ID from `GET /airi/assistant/api/turns`. The ID must contain 1 to 200 UTF-16 code units.
+
+The service skips matching questions and replies for that principal before it selects the latest 12 turns for ordinary model history. The archive and the history endpoint do not apply these exclusions. An empty or absent list leaves model history unchanged.
 
 A sticker pack has a `catalog.json` array and a GIF named `<id>.gif` for each entry. Each entry has an `id` and `label`. IDs contain 1 to 32 ASCII letters, digits, underscores, or hyphens. GIFs must contain data and cannot exceed 2 MiB each. The service rejects symbolic links in the pack. Registered GIFs are public so that DingTalk can fetch them. Do not put private images in the pack.
 

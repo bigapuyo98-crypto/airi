@@ -7,8 +7,11 @@ import * as v from 'valibot'
 import { stickerRefSchema } from './stickers'
 
 const sourceRef = v.object({ title: v.string(), url: v.optional(v.string()) })
+const channelSchema = v.picklist(['web', 'dingtalk'])
+export const messageIdSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(200))
+export const contextExclusionSchema = v.strictObject({ channel: channelSchema, id: messageIdSchema })
 const turnRow = v.object({
-  channel: v.picklist(['web', 'dingtalk']),
+  channel: channelSchema,
   id: v.string(),
   text: v.string(),
   answer: v.nullable(v.string()),
@@ -21,6 +24,7 @@ const turnRow = v.object({
 export type Channel = v.InferOutput<typeof turnRow>['channel']
 export type Turn = v.InferOutput<typeof turnRow>
 export type SourceRef = v.InferOutput<typeof sourceRef>
+type ContextExclusion = v.InferOutput<typeof contextExclusionSchema>
 
 /** 数据库只由一个常驻进程持有。中断的调用不能保证未执行，因此重启后标为 unknown。 */
 export function openHistory(db: DatabaseSync) {
@@ -57,7 +61,16 @@ export function openHistory(db: DatabaseSync) {
     COMMIT;
   `)
   const history = db.prepare('SELECT * FROM turns WHERE principal = ? ORDER BY sequence DESC LIMIT 40')
-  const context = db.prepare(`SELECT * FROM turns WHERE principal = ? AND status = 'done' AND text NOT LIKE '/%' ORDER BY sequence DESC LIMIT 12`)
+  const context = db.prepare(`
+    SELECT * FROM turns
+    WHERE principal = ? AND status = 'done' AND text NOT LIKE '/%'
+      AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) AS exclusion
+        WHERE json_extract(exclusion.value, '$.channel') = turns.channel
+          AND json_extract(exclusion.value, '$.id') = turns.id
+      )
+    ORDER BY sequence DESC LIMIT 12
+  `)
   const find = db.prepare('SELECT * FROM turns WHERE principal = ? AND channel = ? AND id = ?')
   const insert = db.prepare(`INSERT INTO turns (principal, channel, id, text, delivery) VALUES (?, ?, ?, ?, ?) ON CONFLICT (principal, channel, id) DO NOTHING`)
   const finish = db.prepare('UPDATE turns SET status = ?, answer = ?, sources = ?, sticker = ? WHERE principal = ? AND channel = ? AND id = ?')
@@ -67,7 +80,7 @@ export function openHistory(db: DatabaseSync) {
   const markDelivery = db.prepare(`UPDATE turns SET delivery = ? WHERE principal = ? AND channel = 'dingtalk' AND id = ? AND delivery = 'pending'`)
   return {
     history: (owner: string) => v.parse(v.array(turnRow), history.all(owner)).reverse(),
-    context: (owner: string) => v.parse(v.array(turnRow), context.all(owner)).reverse(),
+    context: (owner: string, exclusions?: readonly ContextExclusion[]) => v.parse(v.array(turnRow), context.all(owner, exclusions ? JSON.stringify(exclusions) : '[]')).reverse(),
     find: (owner: string, channel: Channel, id: string) => {
       const row = find.get(owner, channel, id)
       return row ? v.parse(turnRow, row) : undefined

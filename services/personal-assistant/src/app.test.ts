@@ -1,14 +1,17 @@
-import type { ModelInput } from './app'
+import type { AssistantOptions, ModelInput } from './app'
+import type { Turn } from './history'
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createApp } from './app'
+import { loadConfig } from './config'
+import { makeModel } from './providers'
 
-const aliceKey = 'test-alice-key-not-for-use'
+const aliceKey = 'test-alice-key-not-for-use-123456'
 const bobKey = 'test-bob-key-not-for-use'
 const sticker = { id: '002', label: '开心', file: '002.gif' }
 const cleanup: (() => void)[] = []
@@ -18,27 +21,13 @@ afterEach(() => {
     close()
 })
 
-function fixture(overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
+function fixtureDir() {
   const path = mkdtempSync(join(tmpdir(), 'airi-assistant-test-'))
-  const dbPath = join(path, 'assistant.sqlite')
-  const generate = vi.fn(async (_input: ModelInput) => 'fixture reply')
-  const search = vi.fn(async () => [{ title: 'Official reference', content: 'A public source', url: 'https://example.com/reference' }])
-  const carolKey = 'test-carol-key-not-for-use'
-  const options = {
-    dbPath,
-    principals: [
-      { id: 'alice', key: aliceKey, dingtalk: { corpId: 'corp-a', staffId: 'staff' } },
-      { id: 'bob', key: bobKey, dingtalk: { corpId: 'corp-b', staffId: 'staff' } },
-      { id: 'carol', key: carolKey },
-    ],
-    persona: '先给结论。',
-    generate,
-    search,
-    notes: [{ principal: 'alice', title: '报销政策', content: '差旅住宿上限 500 元。' }],
-    stickers: [sticker],
-    ...overrides,
-  }
   cleanup.push(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+
+function appFixture(options: AssistantOptions) {
   const assistant = createApp(options)
   cleanup.push(assistant.close)
   const get = (key?: string) => assistant.app.request('/airi/assistant/api/turns', { headers: key ? { Authorization: `Bearer ${key}` } : {} })
@@ -56,7 +45,27 @@ function fixture(overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
     text: { content: '继续回答' },
     ...overrides,
   })
-  return { assistant, dbPath, generate, search, options, get, post, ding }
+  return { get, post, ding }
+}
+
+function fixture(overrides: Partial<AssistantOptions> = {}) {
+  const generate = vi.fn(async (_input: ModelInput) => 'fixture reply')
+  const search = vi.fn(async () => [{ title: 'Official reference', content: 'A public source', url: 'https://example.com/reference' }])
+  const options = {
+    dbPath: join(fixtureDir(), 'assistant.sqlite'),
+    principals: [
+      { id: 'alice', key: aliceKey, dingtalk: { corpId: 'corp-a', staffId: 'staff' } },
+      { id: 'bob', key: bobKey, dingtalk: { corpId: 'corp-b', staffId: 'staff' } },
+      { id: 'carol', key: 'test-carol-key-not-for-use' },
+    ],
+    persona: '先给结论。',
+    generate,
+    search,
+    notes: [{ principal: 'alice', title: '报销政策', content: '差旅住宿上限 500 元。' }],
+    stickers: [sticker],
+    ...overrides,
+  }
+  return { ...appFixture(options), generate, search, options }
 }
 
 describe('shared assistant', () => {
@@ -85,6 +94,124 @@ describe('shared assistant', () => {
     expect(await (await get(bobKey)).json()).toEqual({ turns: [] })
     await ding({ senderCorpId: 'corp-b' })?.result
     expect((await (await get(bobKey)).json()).turns).toMatchObject([{ channel: 'dingtalk', id: 'ding-one' }])
+  })
+
+  it('sends retained history and omits configured web and DingTalk turns in Chat Completions', async () => {
+    const retained = { id: 'timezone', text: 'Which timezone does the report use?', answer: 'The report uses UTC.' }
+    const webFixture = { id: 'fixture-web', text: 'Fictional web question', answer: 'Fictional web answer' }
+    const dingFixture = { id: 'fixture-ding', text: 'Fictional DingTalk question', answer: 'Fictional DingTalk answer' }
+    const webFollowup = { id: 'followup-web', text: 'Use that timezone for the chart.', answer: 'The chart uses UTC.' }
+    const replies = [retained.answer, webFixture.answer, dingFixture.answer, webFollowup.answer, 'The table uses UTC.']
+    const model = { baseUrl: 'https://example.com/gateway/v1', key: 'fixture-provider-key', model: 'fixture-model' }
+    const dir = fixtureDir()
+    const configPath = join(dir, 'assistant.json')
+    writeFileSync(configPath, JSON.stringify({
+      dbPath: join(dir, 'assistant.sqlite'),
+      principals: [{
+        id: 'alice',
+        key: aliceKey,
+        dingtalk: { corpId: 'corp-a', staffId: 'staff' },
+        contextExclusions: [{ channel: 'web', id: webFixture.id }, { channel: 'dingtalk', id: dingFixture.id }],
+      }],
+      dingtalk: { clientId: 'fixture-client', clientSecret: 'fixture-secret' },
+      model,
+    }))
+    const config = loadConfig(configPath)
+    const requests: { url: string, messages: unknown[] }[] = []
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      const body: { messages: unknown[] } = JSON.parse(String(init.body))
+      requests.push({ url: url.href, messages: body.messages })
+      return Response.json({
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: replies[requests.length - 1] } }],
+        usage: { prompt_tokens: 15, completion_tokens: 2, total_tokens: 17 },
+      })
+    })
+    cleanup.push(() => vi.unstubAllGlobals())
+    const { post, ding } = appFixture({ ...config, generate: makeModel(config.model) })
+
+    expect((await post(retained.id, retained.text)).status).toBe(200)
+    expect((await post(webFixture.id, webFixture.text)).status).toBe(200)
+    expect((await ding({ msgId: dingFixture.id, text: { content: dingFixture.text } })?.result)?.status).toBe('done')
+    expect((await post(webFollowup.id, webFollowup.text)).status).toBe(200)
+    expect((await ding({ msgId: 'followup-ding', text: { content: 'Use it for the table too.' } })?.result)?.status).toBe('done')
+
+    expect(requests.map(({ url }) => url)).toEqual(replies.map(() => `${model.baseUrl}/chat/completions`))
+    const continuations = requests.slice(-2)
+    const retainedPair = [{ role: 'user', content: retained.text }, { role: 'assistant', content: retained.answer }]
+    expect(continuations.map(({ messages }) => messages.slice(1, -1))).toEqual([
+      retainedPair,
+      [...retainedPair, { role: 'user', content: webFollowup.text }, { role: 'assistant', content: webFollowup.answer }],
+    ])
+    for (const { messages } of continuations) {
+      const payload = JSON.stringify(messages)
+      for (const { text, answer } of [webFixture, dingFixture]) {
+        expect(payload).not.toContain(text)
+        expect(payload).not.toContain(answer)
+      }
+    }
+  })
+
+  it('excludes only exact principal and channel matches before limiting model history', async () => {
+    const webId = ' shared-turn '
+    const dingId = 'other-turn'
+    const { post, ding, get, generate } = fixture({ principals: [
+      {
+        id: 'alice',
+        key: aliceKey,
+        dingtalk: { corpId: 'corp-a', staffId: 'staff' },
+        contextExclusions: [{ channel: 'web', id: webId }, { channel: 'dingtalk', id: dingId }],
+      },
+      { id: 'bob', key: bobKey, contextExclusions: [] },
+    ] })
+    const webIds = [...Array.from({ length: 9 }, (_, index) => `earlier-${index}`), webId.trim(), `${webId}suffix`]
+    for (const id of webIds)
+      expect((await post(id, 'Earlier web question')).status).toBe(200)
+    expect((await ding({ msgId: webId })?.result)?.status).toBe('done')
+
+    const webTurn = { channel: 'web', id: webId, text: 'Archived web question', answer: 'Archived web reply' }
+    const dingTurn = { channel: 'dingtalk', id: dingId, text: 'Archived DingTalk question', answer: 'Archived DingTalk reply' }
+    generate.mockResolvedValueOnce(webTurn.answer)
+    expect((await post(webId, webTurn.text)).status).toBe(200)
+    generate.mockResolvedValueOnce(dingTurn.answer)
+    expect((await ding({ msgId: dingId, text: { content: dingTurn.text } })?.result)?.status).toBe('done')
+
+    const modelHistory = () => generate.mock.lastCall?.[0].history.map(({ channel, id }) => [channel, id])
+    const eligible = [...webIds.map(id => ['web', id]), ['dingtalk', webId]]
+    expect((await post('next-web', 'Next web question')).status).toBe(200)
+    expect(modelHistory()).toEqual(eligible)
+    expect((await ding({ msgId: 'next-ding' })?.result)?.status).toBe('done')
+    expect(modelHistory()).toEqual([...eligible.slice(1), ['web', 'next-web']])
+
+    expect((await (await get(aliceKey)).json()).turns).toMatchObject([
+      ...eligible.map(([channel, id]) => ({ channel, id })),
+      { ...webTurn, status: 'done' },
+      { ...dingTurn, status: 'done' },
+      { channel: 'web', id: 'next-web' },
+      { channel: 'dingtalk', id: 'next-ding' },
+    ])
+    expect((await post(webId, 'Another principal’s question', bobKey)).status).toBe(200)
+    expect((await post('next-bob', 'Another principal’s next question', bobKey)).status).toBe(200)
+    expect(modelHistory()).toEqual([['web', webId]])
+  })
+
+  it('matches NUL IDs exactly and excludes a lone surrogate by its archived ID', async () => {
+    const excluded = { id: 'shared\u0000excluded', text: 'Exclude the exact NUL ID.' }
+    const neighbor = { id: 'shared\u0000neighbor', text: 'Keep the different NUL suffix.' }
+    const prefix = { id: 'shared', text: 'Keep the ID without a NUL suffix.' }
+    const legacy = { id: 'legacy-\uD800', text: 'Exclude this turn by its archived ID.' }
+    const { post, get, options, generate } = fixture()
+    for (const { id, text } of [excluded, neighbor, prefix, legacy])
+      expect((await post(id, text)).status).toBe(200)
+    const { turns }: { turns: Turn[] } = await (await get(aliceKey)).json()
+    expect(turns.map(({ id }) => id)).toEqual([excluded.id, neighbor.id, prefix.id, 'legacy-\uFFFD'])
+
+    cleanup.pop()?.()
+    const restarted = appFixture({ ...options, principals: [{
+      ...options.principals[0],
+      contextExclusions: [{ channel: 'web', id: excluded.id }, { channel: 'web', id: turns[3].id }],
+    }] })
+    expect((await restarted.post('next', 'Continue the conversation.')).status).toBe(200)
+    expect(generate.mock.lastCall?.[0].history).toMatchObject([neighbor, prefix])
   })
 
   it('drops groups, unknown staff and unknown organizations before generation', async () => {
@@ -226,13 +353,14 @@ describe('shared assistant', () => {
     expect((await response.json()).turn).toMatchObject({ answer: example, sticker: tail ? { id: '002', label: '开心' } : null })
   })
 
-  it.each([['/知识 报销政策', 'notes'], ['/搜索 最新公告', 'web']])('disables sticker parsing for %s', async (text, sourceType) => {
+  it.each([['/知识 报销政策', 'notes'], ['/搜索 最新公告', 'web']])('uses no chat history or sticker parsing for %s', async (text, sourceType) => {
     const { post, generate } = fixture()
+    expect((await post('earlier-chat', 'An earlier chat question')).status).toBe(200)
     const raw = '资料摘要 `[sticker:demo]` [表情:002]'
     generate.mockResolvedValueOnce(raw)
     const response = await post('lookup', text)
     expect(response.status).toBe(200)
-    expect(generate.mock.lastCall?.[0]).toMatchObject({ sourceType, stickers: [] })
+    expect(generate.mock.lastCall?.[0]).toMatchObject({ sourceType, history: [], stickers: [] })
     expect((await response.json()).turn).toMatchObject({ answer: raw, sticker: null })
   })
 

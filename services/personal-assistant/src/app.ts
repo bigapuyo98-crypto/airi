@@ -1,3 +1,4 @@
+import type { Principal } from './config'
 import type { Channel, SourceRef, Turn } from './history'
 import type { StickerMeta, StickerRef } from './stickers'
 
@@ -9,28 +10,23 @@ import { bodyLimit } from 'hono/body-limit'
 
 import * as v from 'valibot'
 
-import { openHistory } from './history'
+import { messageIdSchema, openHistory } from './history'
 import { extractSticker } from './stickers'
 
 export const webPrefix = '/airi'
 const assistantPrefix = `${webPrefix}/assistant`
-const messageId = v.pipe(v.string(), v.minLength(1), v.maxLength(200))
 const messageText = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(4000))
-const browserMessage = v.strictObject({ id: messageId, text: messageText })
+const browserMessage = v.strictObject({ id: messageIdSchema, text: messageText })
 const dingTalkMessage = v.object({
   senderCorpId: v.string(),
   senderStaffId: v.string(),
   conversationType: v.literal('1'),
   msgtype: v.literal('text'),
-  msgId: messageId,
+  msgId: messageIdSchema,
   text: v.object({ content: messageText }),
 })
 
-interface Principal {
-  id: string
-  key: string
-  dingtalk?: { corpId: string, staffId: string }
-}
+type TurnOwner = Pick<Principal, 'id' | 'contextExclusions'>
 
 export interface Source extends SourceRef { content: string }
 
@@ -145,7 +141,7 @@ export function createApp(options: AssistantOptions) {
   const queues = new Map<string, { tail: Promise<unknown>, count: number }>()
   const work = new Map<string, Promise<Turn>>()
 
-  async function answer(owner: string, text: string): Promise<{ answer: string, sources: SourceRef[], sticker: StickerRef | null }> {
+  async function answer({ id: owner, contextExclusions }: TurnOwner, text: string): Promise<{ answer: string, sources: SourceRef[], sticker: StickerRef | null }> {
     const [command] = text.split(/\s+/, 1)
     const query = text.slice(command.length).trim()
     const memories = store.memories(owner)
@@ -185,7 +181,7 @@ export function createApp(options: AssistantOptions) {
     const rawResponse = await options.generate({
       text: sourceType ? query : text,
       persona: options.persona,
-      history: sourceType ? [] : store.context(owner),
+      history: sourceType ? [] : store.context(owner, contextExclusions),
       memories: sourceType ? [] : memories.map(entry => entry.text),
       sources: sources.map(({ title, content, url }) => ({ title, content, url })),
       sourceType,
@@ -202,7 +198,8 @@ export function createApp(options: AssistantOptions) {
     }
   }
 
-  function submit(owner: string, channel: Channel, id: string, text: string) {
+  function submit(principal: TurnOwner, channel: Channel, id: string, text: string) {
+    const owner = principal.id
     const key = JSON.stringify([owner, channel, id])
     const previous = store.find(owner, channel, id)
     if (previous) {
@@ -219,7 +216,7 @@ export function createApp(options: AssistantOptions) {
     const result = queue.tail.then(async () => {
       let reply: Awaited<ReturnType<typeof answer>>
       try {
-        reply = await answer(owner, text)
+        reply = await answer(principal, text)
       }
       catch (error) {
         const uncertain = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
@@ -247,11 +244,11 @@ export function createApp(options: AssistantOptions) {
     const principal = principals.find(person => person.dingtalk?.corpId === event.senderCorpId && person.dingtalk.staffId === event.senderStaffId)
     if (!principal)
       return
-    const turn = submit(principal.id, 'dingtalk', event.msgId, event.text.content)
+    const turn = submit(principal, 'dingtalk', event.msgId, event.text.content)
     return { ...turn, markDelivery: (status: 'sent' | 'unknown') => store.markDelivery(principal.id, event.msgId, status) }
   }
 
-  const app = new Hono<{ Variables: { owner: string } }>()
+  const app = new Hono<{ Variables: { principal: TurnOwner } }>()
   const api = `${assistantPrefix}/api`
   app.use(`${api}/*`, async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -260,17 +257,17 @@ export function createApp(options: AssistantOptions) {
     const principal = keyHash && principals.find(person => timingSafeEqual(keyHash, person.keyHash))
     if (!principal)
       return c.json({ error: 'unauthorized' }, 401)
-    c.set('owner', principal.id)
+    c.set('principal', principal)
     await next()
   })
-  app.get(`${api}/turns`, c => c.json({ turns: store.history(c.get('owner')) }))
+  app.get(`${api}/turns`, c => c.json({ turns: store.history(c.get('principal').id) }))
   app.post(`${api}/turns`, bodyLimit({ maxSize: 24000, onError: c => c.json({ error: 'too_large' }, 413) }), async (c) => {
     const raw: unknown = await c.req.json().catch(() => null)
     const parsed = v.safeParse(browserMessage, raw)
     if (!parsed.success)
       return c.json({ error: 'invalid_input' }, 400)
     const { id, text } = parsed.output
-    const turn = await submit(c.get('owner'), 'web', id, text).result
+    const turn = await submit(c.get('principal'), 'web', id, text).result
     return c.json({ turn }, turn.status === 'done' ? 200 : turn.status === 'failed' ? 502 : 409)
   })
   app.onError((error, c) => {

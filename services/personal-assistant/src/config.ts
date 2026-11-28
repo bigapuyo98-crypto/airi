@@ -3,6 +3,8 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import * as v from 'valibot'
 
+import { contextExclusionSchema } from './history'
+
 const text = v.pipe(v.string(), v.trim(), v.minLength(1))
 const identity = v.pipe(text, v.maxLength(200))
 const pathValue = v.pipe(text, v.check(isAbsolute))
@@ -11,6 +13,7 @@ const principal = v.strictObject({
   id: identity,
   key: v.pipe(text, v.regex(/^[\w-]{32,128}$/)),
   dingtalk: v.optional(v.strictObject({ corpId: identity, staffId: identity })),
+  contextExclusions: v.optional(v.pipe(v.array(contextExclusionSchema), v.maxLength(50))),
 })
 const configSchema = v.strictObject({
   port: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535)), 18765),
@@ -25,6 +28,9 @@ const configSchema = v.strictObject({
   dingtalk: v.optional(v.strictObject({ clientId: identity, clientSecret: text })),
   notes: v.optional(v.pipe(v.array(note), v.maxLength(200)), []),
 })
+
+/** 网页与钉钉共用的身份。历史、长期记忆和知识条目按 `id` 归属。不要把同一个 `id` 分配给另一个人。 */
+export type Principal = v.InferOutput<typeof principal>
 
 function databasePath(path: string) {
   if (existsSync(path))
