@@ -40,7 +40,7 @@ The web page stores its access key in memory until it is locked or closed. `/记
 
 ## Automatic knowledge and search
 
-Set `knowledge` and `tavilyKey` together to enable this flow for both web and DingTalk questions. Each principal owns its collected knowledge. Choose source hostnames for the topics that the assistant serves. An empty list permits discovery but prevents using or accepting web evidence.
+Set `knowledge` and `tavilyKey` together to enable this flow for both web and DingTalk questions. Each principal owns its collected knowledge. Choose source hostnames for the topics that the assistant serves. An empty list disables external discovery and page extraction.
 
 For providers that support `thinking.type`, set `knowledge.thinking` to `disabled` or `enabled`. This setting applies only to knowledge decisions and evidence review. DeepSeek reasoning shares the output token budget with JSON. Use `disabled` when reasoning exhausts that budget. Omit the setting for providers without this API field. Ordinary replies keep their existing model configuration.
 
@@ -48,7 +48,7 @@ For factual questions, the assistant recalls matching notes and accepted knowled
 
 Search queries use the current question. Private notes, persona, memories, and chat history are excluded from the query-generation context. Private notes can help answer locally. Their content does not enter the web evidence review. User-provided private details in a question still require the model to select a minimal public query.
 
-Each question permits two searches, five metadata results per search, and three page extractions in total. Configured hosts rank before other hosts during page selection. The second search has only the remaining extraction budget. Each page contributes at most 16,000 characters to review. Search metadata alone cannot qualify as evidence.
+Each question permits two searches, five metadata results per search, and three page extractions in total. Search requests restrict discovery to the configured hosts. Returned URLs must match an exact configured hostname before extraction, including when the provider returns subdomains. The second search has only the remaining extraction budget. Each page contributes at most 16,000 characters to review. Search metadata alone cannot qualify as evidence.
 
 The model assesses relevance, direct support, source authority, event date, reuse value, and conflicts. The program checks source IDs, content hashes, exact evidence quotes, host eligibility, and dates. It ranks usable evidence by relevance, authority, publication time, then provider position. Provider scores remain relevance metadata and do not establish truth.
 
@@ -65,6 +65,12 @@ Expired evidence requires a new fetch before another observation can extend its 
 `GET /airi/assistant/api/knowledge` uses the normal bearer authentication. It returns the caller's decisions, evidence quotes, dates, policy/model versions, assessment dimensions, and conflict reasons. The SQLite backup includes `knowledge_snapshots` and `knowledge_conflicts` alongside the chat tables. Snapshots retain the reviewed document and model assessment for audit.
 
 The runtime logs a random resolution ID, state transitions, remaining budgets, duration, and a sanitized failure category. It does not log questions, queries, source text, or credentials. Search and model failures remain failed or unknown turns. Unverified material does not become a fabricated answer.
+
+The DingTalk adapter reports actual search, evidence review, and answer preparation through a callback owned by each fresh turn. Review notices require at least one nonblank page body. Answer preparation requires usable sources, including recalled knowledge. Ordinary small talk has no research stages. Callbacks carry only stage names, without queries, page text, or model reasoning.
+
+Progress notices start after eight seconds and stay at least eight seconds apart. The adapter sends only the latest stage, attempts each stage once, and allows at most three notices per turn. A slow turn without stages receives one conversational waiting notice, which counts toward that limit.
+
+Each notice has a two-second deadline. When the result is ready, the adapter cancels pending notices. It ends their bounded wait before the final reply starts. Notice failures and unknown deliveries are not retried and do not change final delivery state. Notices stay out of chat history, and duplicate or unbound messages do not trigger them.
 
 ## Build and run
 

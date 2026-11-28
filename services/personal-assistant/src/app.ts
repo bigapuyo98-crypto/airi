@@ -1,6 +1,6 @@
 import type { Principal } from './config'
 import type { Channel, SourceRef, Turn } from './history'
-import type { KnowledgeProviders, KnowledgeTrace } from './knowledge-contract'
+import type { KnowledgeProviders, KnowledgeStage, KnowledgeTrace } from './knowledge-contract'
 import type { StickerMeta, StickerRef } from './stickers'
 
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -149,7 +149,7 @@ export function createApp(options: AssistantOptions) {
   const queues = new Map<string, { tail: Promise<unknown>, count: number }>()
   const work = new Map<string, Promise<Turn>>()
 
-  async function answer({ id: owner, contextExclusions }: TurnOwner, text: string): Promise<{ answer: string, sources: SourceRef[], sticker: StickerRef | null }> {
+  async function answer({ id: owner, contextExclusions }: TurnOwner, text: string, onProgress?: (stage: KnowledgeStage) => void): Promise<{ answer: string, sources: SourceRef[], sticker: StickerRef | null }> {
     const [command] = text.split(/\s+/, 1)
     const query = text.slice(command.length).trim()
     if ((command === '/搜索' || command === '/知识') && (!query || query.length > 300))
@@ -182,11 +182,12 @@ export function createApp(options: AssistantOptions) {
         kind: 'note' as const,
       }))
       const candidates = recallNotes([...ownedNotes, ...knowledgeStore.list(owner, now)], text)
-      const resolved = await knowledge.resolve(owner, command === '/搜索' ? query : text, candidates, now, command === '/搜索')
+      const resolved = await knowledge.resolve(owner, command === '/搜索' ? query : text, candidates, now, command === '/搜索', onProgress)
       if (resolved.mode !== 'chat') {
         if (resolved.notice)
           return { answer: resolved.notice, sources: [], sticker: null }
         const sourceType = resolved.sources.some(source => 'url' in source && source.url) ? 'web' : 'notes'
+        onProgress?.('summarizing')
         const response = await options.generate({ text: command === '/搜索' ? query : text, persona: options.persona, history: [], memories: [], sources: resolved.sources, sourceType, stickers: noStickers })
         if (!response.trim())
           throw new Error('Model returned no text')
@@ -198,6 +199,7 @@ export function createApp(options: AssistantOptions) {
     if (sourceType === 'web') {
       if (!options.search)
         return { answer: '尚未配置联网搜索。', sources: [], sticker: null }
+      onProgress?.('searching')
       sources = (await options.search(query)).slice(0, 5)
     }
     else {
@@ -209,6 +211,8 @@ export function createApp(options: AssistantOptions) {
     if (sourceType && !sources.length)
       return { answer: '没有查到匹配的资料。', sources: [], sticker: null }
     const availableStickers = sourceType ? noStickers : stickers
+    if (sourceType)
+      onProgress?.('summarizing')
     const rawResponse = await options.generate({
       text: sourceType ? query : text,
       persona: options.persona,
@@ -229,7 +233,7 @@ export function createApp(options: AssistantOptions) {
     }
   }
 
-  function submit(principal: TurnOwner, channel: Channel, id: string, text: string) {
+  function submit(principal: TurnOwner, channel: Channel, id: string, text: string, onProgress?: (stage: KnowledgeStage) => void) {
     const owner = principal.id
     const key = JSON.stringify([owner, channel, id])
     const previous = store.find(owner, channel, id)
@@ -247,7 +251,7 @@ export function createApp(options: AssistantOptions) {
     const result = queue.tail.then(async () => {
       let reply: Awaited<ReturnType<typeof answer>>
       try {
-        reply = await answer(principal, text)
+        reply = await answer(principal, text, onProgress)
       }
       catch (error) {
         const uncertain = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
@@ -267,7 +271,7 @@ export function createApp(options: AssistantOptions) {
     return { fresh: true, result }
   }
 
-  function acceptDingTalk(input: unknown) {
+  function acceptDingTalk(input: unknown, onProgress?: (stage: KnowledgeStage) => void) {
     const parsed = v.safeParse(dingTalkMessage, input)
     if (!parsed.success)
       return
@@ -275,7 +279,7 @@ export function createApp(options: AssistantOptions) {
     const principal = principals.find(person => person.dingtalk?.corpId === event.senderCorpId && person.dingtalk.staffId === event.senderStaffId)
     if (!principal)
       return
-    const turn = submit(principal, 'dingtalk', event.msgId, event.text.content)
+    const turn = submit(principal, 'dingtalk', event.msgId, event.text.content, onProgress)
     return { ...turn, markDelivery: (status: 'sent' | 'unknown') => store.markDelivery(principal.id, event.msgId, status) }
   }
 

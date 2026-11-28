@@ -1,4 +1,5 @@
 import type { createApp } from './app'
+import type { KnowledgeStage } from './knowledge-contract'
 import type { StickerMeta, StickerRef } from './stickers'
 
 import { addAbortListener } from 'node:events'
@@ -215,7 +216,7 @@ function formatMarkdownText(text: string) {
   return lines.join('')
 }
 
-async function sendReply(url: URL, expiresAt: number, body: Reply) {
+async function sendReply(url: URL, expiresAt: number, body: Reply, signals: readonly AbortSignal[] = []) {
   const remaining = Math.floor(expiresAt - Date.now())
   if (remaining <= 0)
     throw new Error('DingTalk session expired')
@@ -224,7 +225,7 @@ async function sendReply(url: URL, expiresAt: number, body: Reply) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     redirect: 'error',
-    signal: AbortSignal.timeout(Math.min(10_000, remaining)),
+    signal: AbortSignal.any([...signals, AbortSignal.timeout(Math.min(10_000, remaining))]),
   })
   if (response.status === 408) {
     void response.body?.cancel().catch(() => {})
@@ -240,6 +241,66 @@ async function sendReply(url: URL, expiresAt: number, body: Reply) {
   if (!response.ok || !outcome.success)
     throw new Error('DingTalk did not confirm delivery')
   return 'sent'
+}
+
+const progressText = {
+  searching: '我去翻翻资料，这事可不能光凭印象说。',
+  reviewing: '翻到一些内容了，我再对对出处，别让它糊弄了。',
+  summarizing: '有能用的资料了，我理一理，挑要紧的跟你说。',
+  waiting: '我在呢，这句让我再想一想。',
+} satisfies Record<KnowledgeStage | 'waiting', string>
+
+/** 每轮只提示最新真实阶段；未知投递也计入三次上限，提示不进入归档。 */
+class DingTalkProgress {
+  private latest: KnowledgeStage | 'waiting' = 'waiting'
+  private readonly attempted = new Set<KnowledgeStage | 'waiting'>()
+  private active = false
+  private nextAt = 0
+  private timer?: ReturnType<typeof setTimeout>
+  private controller?: AbortController
+  private pending?: Promise<unknown>
+
+  constructor(private readonly url: URL, private readonly expiresAt: number) {}
+
+  update(stage: KnowledgeStage) {
+    this.latest = stage
+    this.schedule()
+  }
+
+  async waitFor<T>(result: Promise<T>) {
+    this.active = true
+    this.nextAt = performance.now() + 8_000
+    this.schedule()
+    try {
+      return await result
+    }
+    finally {
+      this.active = false
+      clearTimeout(this.timer)
+      // 先取消在途提示并结束有界等待，再启动最终回复。
+      this.controller?.abort()
+      await this.pending
+    }
+  }
+
+  private schedule() {
+    if (!this.active || this.timer || this.attempted.size >= 3 || this.attempted.has(this.latest))
+      return
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      const stage = this.latest
+      if (!this.active || this.attempted.has(stage))
+        return
+      this.attempted.add(stage)
+      this.nextAt = performance.now() + 8_000
+      const controller = new AbortController()
+      this.controller = controller
+      const deadline = setTimeout(() => controller.abort(), 2_000)
+      this.pending = waitForResult(sendReply(this.url, this.expiresAt, { msgtype: 'text', text: { content: progressText[stage] } }, [controller.signal]), controller.signal)
+        .catch(() => console.error('DingTalk progress not confirmed'))
+        .finally(() => clearTimeout(deadline))
+    }, Math.max(0, this.nextAt - performance.now()))
+  }
 }
 
 /** 已预约消息才确认收件。未确认投递结果时不自动重发。 */
@@ -259,7 +320,9 @@ export async function handleRobotMessage(data: string, ack: () => void, accept: 
     ack()
     return
   }
-  const turn = accept(payload)
+  const expiresAt = target.output.sessionWebhookExpiredTime
+  const progress = new DingTalkProgress(url, expiresAt)
+  const turn = accept(payload, stage => progress.update(stage))
   if (!turn?.fresh) {
     ack()
     return
@@ -272,8 +335,7 @@ export async function handleRobotMessage(data: string, ack: () => void, accept: 
       // 已保存消息标识，钉钉重投也不会重复发送回复。
       console.error('DingTalk receipt not confirmed')
     }
-    const result = await turn.result
-    const expiresAt = target.output.sessionWebhookExpiredTime
+    const result = await progress.waitFor(turn.result)
     if (expiresAt <= Date.now())
       throw new Error('DingTalk session expired')
     const sources = result.sources.map((item, index) => `[${index + 1}] ${item.title}${item.url ? ` ${item.url}` : ''}`).join('\n')

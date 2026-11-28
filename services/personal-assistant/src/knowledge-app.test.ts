@@ -83,6 +83,150 @@ function distinctDocument(id: string): SearchDocument {
   }
 }
 
+function dingEvent(id: string, content = '今天研究院新闻', staff = 'staff') {
+  return { senderCorpId: 'corp', senderStaffId: staff, conversationType: '1', msgtype: 'text', msgId: id, text: { content } }
+}
+
+it('04: reports real search, evidence review and answer generation boundaries in order', async () => {
+  const events: string[] = []
+  const f = fixture()
+  f.search.mockImplementation(async () => {
+    events.push('search')
+    return [document]
+  })
+  f.review.mockImplementation(async () => {
+    events.push('review')
+    return { sufficient: true, nextQuery: null, assessments: [assessment] }
+  })
+  f.generate.mockImplementation(async () => {
+    events.push('generate')
+    return '有来源的回答'
+  })
+
+  const result = await f.acceptDingTalk(dingEvent('stages'), stage => events.push(stage))?.result
+
+  expect(result?.status).toBe('done')
+  expect(events).toEqual(['searching', 'search', 'reviewing', 'review', 'summarizing', 'generate'])
+  expect(f.choose.mock.lastCall?.[0]).not.toHaveProperty('onProgress')
+  expect(f.review.mock.lastCall?.[0]).not.toHaveProperty('onProgress')
+})
+
+it.each([null, '', '   '])('04: does not announce found evidence for a document body of %j', async (body) => {
+  const f = fixture()
+  f.search.mockResolvedValue([{ ...document, body, contentHash: null }])
+  const onProgress = vi.fn()
+
+  const result = await f.acceptDingTalk(dingEvent('no-body'), onProgress)?.result
+
+  expect(result).toMatchObject({ status: 'done', sources: [] })
+  expect(onProgress.mock.calls).toEqual([['searching']])
+  expect(f.generate).not.toHaveBeenCalled()
+})
+
+it('04: reports review but never answer generation when all evidence is rejected', async () => {
+  const f = fixture()
+  f.review.mockResolvedValue({ sufficient: true, nextQuery: null, assessments: [{ ...assessment, support: 'uncertain' }] })
+  const onProgress = vi.fn()
+
+  await f.acceptDingTalk(dingEvent('rejected-stages'), onProgress)?.result
+
+  expect(onProgress.mock.calls).toEqual([['searching'], ['reviewing']])
+  expect(f.generate).not.toHaveBeenCalled()
+})
+
+it('04: reports a second real search after an inconclusive evidence review', async () => {
+  const f = fixture()
+  const second = distinctDocument('second-round')
+  f.search.mockResolvedValueOnce([document]).mockResolvedValueOnce([second])
+  f.review.mockResolvedValueOnce({ sufficient: false, nextQuery: '第二轮公开查询', assessments: [assessment] })
+    .mockResolvedValueOnce({ sufficient: true, nextQuery: null, assessments: [{ ...assessment, sourceId: second.id }] })
+  const onProgress = vi.fn()
+
+  const result = await f.acceptDingTalk(dingEvent('second-search-stages'), onProgress)?.result
+
+  expect(result?.sources).toHaveLength(2)
+  expect(onProgress.mock.calls).toEqual([['searching'], ['reviewing'], ['searching'], ['reviewing'], ['summarizing']])
+})
+
+it('04: reports only summarizing for reused knowledge and no research stages for small talk', async () => {
+  const f = fixture()
+  await f.post('seed-knowledge', '今天研究院新闻')
+  const id = (await (await f.audit()).json()).entries[0].id
+  f.choose.mockResolvedValueOnce({ ...plan, action: 'answer', selectedIds: [id] })
+  const reused = vi.fn()
+  await f.acceptDingTalk(dingEvent('reused', '研究院观测数据'), reused)?.result
+  expect(reused.mock.calls).toEqual([['summarizing']])
+  expect(f.search).toHaveBeenCalledOnce()
+
+  f.choose.mockResolvedValueOnce({ action: 'chat', query: '', recency: 'any', selectedIds: [], reason: '闲聊' })
+  const chat = vi.fn()
+  await f.acceptDingTalk(dingEvent('chat', '陪我聊聊'), chat)?.result
+  expect(chat).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '/搜索 研究院', stages: ['searching', 'summarizing'] },
+  { text: '/知识 研究院', stages: ['summarizing'] },
+])('04: reports actual work for the explicit command $text without automatic knowledge', async ({ text, stages }) => {
+  const f = fixture({}, {
+    knowledgeProviders: undefined,
+    search: async () => [{ title: document.title, content: body, url: document.url }],
+    notes: [{ principal: 'alice', title: '研究院资料', content: body }],
+  })
+  const onProgress = vi.fn()
+
+  const result = await f.acceptDingTalk(dingEvent('explicit-stages', text), onProgress)?.result
+
+  expect(result?.status).toBe('done')
+  expect(onProgress.mock.calls.map(([stage]) => stage)).toEqual(stages)
+})
+
+it('04: keeps progress callbacks isolated across queued turns, owners and duplicate accepts', async () => {
+  const f = fixture({}, { principals: [
+    { id: 'alice', key, dingtalk: { corpId: 'corp', staffId: 'staff' } },
+    { id: 'bob', key: bobKey, dingtalk: { corpId: 'corp', staffId: 'bob-staff' } },
+  ] })
+  const requests = ['first', 'second', 'bob'].map(query => ({ query, started: Promise.withResolvers<void>(), documents: Promise.withResolvers<SearchDocument[]>() }))
+  f.choose.mockImplementation(async ({ question }) => ({ ...plan, query: question }))
+  f.search.mockImplementation(async ({ query }) => {
+    const request = requests.find(request => request.query === query)!
+    request.started.resolve()
+    return request.documents.promise
+  })
+  const first = vi.fn()
+  const second = vi.fn()
+  const bob = vi.fn()
+  const duplicate = vi.fn()
+  const firstTurn = f.acceptDingTalk(dingEvent('first', 'first'), first)!
+  expect(f.acceptDingTalk(dingEvent('first', 'first'), duplicate)?.fresh).toBe(false)
+  const secondTurn = f.acceptDingTalk(dingEvent('second', 'second'), second)!
+  const bobTurn = f.acceptDingTalk(dingEvent('bob', 'bob', 'bob-staff'), bob)!
+  try {
+    await Promise.all([requests[0].started.promise, requests[2].started.promise])
+    expect(first.mock.calls).toEqual([['searching']])
+    expect(second).not.toHaveBeenCalled()
+    expect(bob.mock.calls).toEqual([['searching']])
+    requests[2].documents.resolve([document])
+    await bobTurn.result
+    expect(bob.mock.calls).toEqual([['searching'], ['reviewing'], ['summarizing']])
+    expect(first.mock.calls).toEqual([['searching']])
+
+    requests[0].documents.resolve([document])
+    await firstTurn.result
+    await requests[1].started.promise
+    expect(second.mock.calls).toEqual([['searching']])
+    requests[1].documents.resolve([document])
+    await secondTurn.result
+    expect(first.mock.calls).toEqual([['searching'], ['reviewing'], ['summarizing']])
+    expect(second.mock.calls).toEqual([['searching'], ['reviewing'], ['summarizing']])
+    expect(duplicate).not.toHaveBeenCalled()
+  }
+  finally {
+    requests.forEach(request => request.documents.resolve([document]))
+    await f.drain()
+  }
+})
+
 it('03: searches an ordinary news question and records cited knowledge without changing the persona', async () => {
   const f = fixture()
   const response = await f.post('news', '今天有什么研究新闻？')

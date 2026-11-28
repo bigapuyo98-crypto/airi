@@ -1,4 +1,4 @@
-import type { Assessment, KnowledgeCandidate, KnowledgeDecision, KnowledgePlan, KnowledgeProviders, KnowledgeTrace, PlanInput, Recency, SearchDocument } from './knowledge-contract'
+import type { Assessment, KnowledgeCandidate, KnowledgeDecision, KnowledgePlan, KnowledgeProviders, KnowledgeStage, KnowledgeTrace, PlanInput, Recency, SearchDocument } from './knowledge-contract'
 import type { KnowledgeStore } from './knowledge-store'
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -149,12 +149,12 @@ class SearchProgress {
 export class KnowledgeEngine {
   constructor(private readonly providers: KnowledgeProviders, private readonly store: KnowledgeStore, private readonly onTrace?: (trace: KnowledgeTrace) => void) {}
 
-  async resolve(owner: string, question: string, candidates: KnowledgeCandidate[], now: string, forceSearch: boolean) {
+  async resolve(owner: string, question: string, candidates: KnowledgeCandidate[], now: string, forceSearch: boolean, onProgress?: (stage: KnowledgeStage) => void) {
     const started = performance.now()
     const signal = AbortSignal.timeout(60_000)
     const progress = new SearchProgress()
     try {
-      return await this.resolveSources(owner, { question, candidates, now, forceSearch, signal }, progress)
+      return await this.resolveSources(owner, { question, candidates, now, forceSearch, signal }, progress, onProgress)
     }
     catch (error) {
       progress.trace.failure = failureKind(error)
@@ -168,7 +168,7 @@ export class KnowledgeEngine {
     }
   }
 
-  private async resolveSources(owner: string, input: PlanInput, progress: SearchProgress) {
+  private async resolveSources(owner: string, input: PlanInput, progress: SearchProgress, onProgress?: (stage: KnowledgeStage) => void) {
     const plan = v.parse(planSchema, await this.providers.plan(input))
     if (plan.selectedIds.some(id => !input.candidates.some(candidate => candidate.id === id)))
       throw new Error('Unknown knowledge selection')
@@ -182,7 +182,7 @@ export class KnowledgeEngine {
       return { mode: 'knowledge' as const, sources: current, notice: null }
     }
     const query = await this.publicQuery(plan, input)
-    const decisions = await this.search(owner, { ...input, candidates: input.candidates.filter(candidate => candidate.kind !== 'note') }, { query, recency: plan.recency }, progress)
+    const decisions = await this.search(owner, { ...input, candidates: input.candidates.filter(candidate => candidate.kind !== 'note') }, { query, recency: plan.recency }, progress, onProgress)
     progress.move('done')
     const sources = replySources(decisions)
     return { mode: 'web' as const, sources, notice: sources.length ? null : '这次没有查到足够可靠、且符合时间要求的资料。' }
@@ -199,7 +199,7 @@ export class KnowledgeEngine {
     return plan.query
   }
 
-  private async search(owner: string, input: PlanInput, plan: { query: string, recency: Recency }, progress: SearchProgress) {
+  private async search(owner: string, input: PlanInput, plan: { query: string, recency: Recency }, progress: SearchProgress, onProgress?: (stage: KnowledgeStage) => void) {
     const { question, candidates, now, signal } = input
     let query = plan.query.trim()
     if (!query)
@@ -213,6 +213,7 @@ export class KnowledgeEngine {
       signal.throwIfAborted()
       queries.add(query)
       const maxDocuments = Math.min(2, progress.remainingDocuments)
+      onProgress?.('searching')
       const results = await this.providers.search({ query, recency: plan.recency, now, signal, maxDocuments })
       progress.remainingDocuments -= Math.min(maxDocuments, results.length)
       const documents = this.selectDocuments(results, seen, maxDocuments)
@@ -229,6 +230,8 @@ export class KnowledgeEngine {
         expiresAt,
         kind: assessment.kind,
       }))]
+      if (documents.some(document => document.body?.trim()))
+        onProgress?.('reviewing')
       const review = v.parse(reviewSchema, await this.providers.review({ question, query, recency: plan.recency, now, documents, candidates: context, signal }))
       const reviewed = this.assess(documents, review.assessments, context, plan.recency, now)
       decisions.push(...reviewed)

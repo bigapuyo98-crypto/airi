@@ -39,6 +39,8 @@ export type KnowledgePlan = v.InferOutput<typeof planSchema>
 export type Assessment = v.InferOutput<typeof assessmentSchema>
 export type KnowledgeReview = v.InferOutput<typeof reviewSchema>
 export type Admission = 'accepted' | 'candidate' | 'rejected'
+/** 供传输层显示真实动作，不携带查询、正文或模型推理。 */
+export type KnowledgeStage = 'searching' | 'reviewing' | 'summarizing'
 
 /** 搜索接口只接收本轮公开查询；正文为空时不能作为可信知识入库。 */
 export interface SearchDocument {

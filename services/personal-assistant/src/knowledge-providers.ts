@@ -68,8 +68,10 @@ class TavilySearch {
   constructor(private readonly key: string, private readonly requestFetch: typeof fetch, private readonly trustedHosts: string[]) {}
 
   async search({ query, recency, now, signal, maxDocuments }: SearchRequest): Promise<SearchDocument[]> {
-    const { results } = v.parse(responseSchema, await this.request('search', { query, max_results: 5, include_answer: false, include_raw_content: false, include_published_date: true, topic: recency === 'any' ? 'general' : 'news', ...(recency === 'today' ? { time_range: 'day' } : recency === 'recent' ? { time_range: 'week' } : {}) }, signal))
-    const selected = searchDocuments(results, now).sort((left, right) => Number(this.trustedHosts.includes(new URL(right.url).hostname)) - Number(this.trustedHosts.includes(new URL(left.url).hostname))).slice(0, maxDocuments)
+    if (!this.trustedHosts.length)
+      return []
+    const { results } = v.parse(responseSchema, await this.request('search', { query, max_results: 5, include_domains: this.trustedHosts, include_answer: false, include_raw_content: false, include_published_date: true, topic: recency === 'any' ? 'general' : 'news', ...(recency === 'today' ? { time_range: 'day' } : recency === 'recent' ? { time_range: 'week' } : {}) }, signal))
+    const selected = searchDocuments(results, now).filter(document => this.trustedHosts.includes(new URL(document.url).hostname)).slice(0, maxDocuments)
     if (selected.length)
       await this.extract(selected, signal)
     return selected
