@@ -28,14 +28,31 @@ it.each([
     if (!address || typeof address === 'string')
       throw new Error('No test server address')
     const ask = makeModel({ baseUrl: `http://127.0.0.1:${address.port}/gateway/v1`, key: 'fixture-provider-key', model: 'fixture-model' })
-    const input: ModelInput = { text: 'hello', persona: 'role', history: [], memories: ['remembered'], sources: [], sourceType: null, stickers }
+    const input: ModelInput = {
+      text: 'hello',
+      persona: 'role',
+      history: [],
+      memories: ['remembered'],
+      sources: [{ title: '秦朝历史', content: '郡县制由中央任免。' }],
+      sourceType: null,
+      stickers,
+    }
     expect(await ask(input)).toBe('model response')
     expect(received).toMatchObject({ path: '/gateway/v1/chat/completions', authorization: 'Bearer fixture-provider-key', body: { model: 'fixture-model', max_tokens: 1500 } })
     expect(JSON.stringify(received?.body)).not.toContain('fixture-provider-key')
+    const messages = (received?.body as { messages: { role: string, content: string }[] }).messages
+    expect(messages[0].content).toContain('不要写 [1] 这类编号或脚注')
+    expect(messages[0].content).not.toContain('引用只写来源编号')
+    expect(JSON.parse(messages[1].content).sources).toEqual([{ title: '秦朝历史', content: '郡县制由中央任免。' }])
     if (stickers)
-      expect(received?.body).toMatchObject({ messages: [{ role: 'system', content: expect.stringContaining('情绪状态：002:开心(分享喜悦)') }, { role: 'user' }] })
+      expect(messages[0].content).toContain('情绪状态：002:开心(分享喜悦)')
     else
       expect(JSON.stringify(received?.body)).not.toContain('[表情:编号]')
+
+    await ask({ ...input, sourceType: 'notes', stickers: [] })
+    const noteMessages = (received?.body as { messages: { role: string, content: string }[] }).messages
+    expect(noteMessages[0].content).toContain('引用只写来源编号')
+    expect(JSON.parse(noteMessages[1].content).sources).toEqual([{ number: 1, title: '秦朝历史', content: '郡县制由中央任免。' }])
   }
   finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))

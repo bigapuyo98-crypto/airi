@@ -111,11 +111,12 @@ describe('sticker pack', () => {
     expect(formatStickerPrompt([])).toBe('')
   })
 
-  it('formatStickerPrompt requires a close emotional match before selecting one sticker', () => {
+  it('formatStickerPrompt requires a close emotional match from the assistant perspective', () => {
     const prompt = formatStickerPrompt(pack)
     expect(prompt).toContain('纯知识讲解、长篇史料或诗词解读、指令查询，或语气平实严肃时，默认不发表情')
     expect(prompt).toContain('只有回复末尾有明确的情绪落点才考虑发送')
-    expect(prompt).toContain('先判断回复末尾表达的情绪，再到对应分类挑语义高度贴合的一张')
+    expect(prompt).toContain('必须按你自己的角色视角（回应者视角）选表情，而不是替对方表达情绪')
+    expect(prompt).toContain('对方喊累、难过或吐槽时，你是安慰陪伴的一方')
     expect(prompt).toContain('找不到就不发')
     expect(prompt).toContain('知识讲解和严肃问答禁止用「收到！」「好的」「开心」等万能表情凑数')
     expect(prompt).toContain('最多在整段回复最末尾附一个 [表情:编号]')
