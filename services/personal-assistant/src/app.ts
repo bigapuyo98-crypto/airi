@@ -1,5 +1,6 @@
 import type { Principal } from './config'
 import type { Channel, SourceRef, Turn } from './history'
+import type { KnowledgeProviders, KnowledgeTrace } from './knowledge-contract'
 import type { StickerMeta, StickerRef } from './stickers'
 
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -11,6 +12,8 @@ import { bodyLimit } from 'hono/body-limit'
 import * as v from 'valibot'
 
 import { messageIdSchema, openHistory } from './history'
+import { KnowledgeEngine } from './knowledge'
+import { KnowledgeStore } from './knowledge-store'
 import { extractSticker } from './stickers'
 
 export const webPrefix = '/airi'
@@ -46,6 +49,9 @@ export interface AssistantOptions {
   persona: string
   generate: (input: ModelInput) => Promise<string>
   search?: (query: string) => Promise<Source[]>
+  knowledgeProviders?: KnowledgeProviders
+  onKnowledgeTrace?: (trace: KnowledgeTrace) => void
+  now?: () => Date
   notes?: (Source & { principal: string })[]
   stickers?: StickerMeta[]
 }
@@ -72,7 +78,7 @@ const hanChar = /^\p{Script=Han}$/u
 const noteSegmenter = new Intl.Segmenter('zh', { granularity: 'word' })
 
 /** 标题命中的权重高于正文。短词和问句套语不参与评分。 */
-function recallNotes(ownedNotes: Source[], query: string): Source[] {
+function recallNotes<T extends Source>(ownedNotes: T[], query: string): T[] {
   const text = query.toLowerCase()
   const topic = text.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '').replace(/^(?:(?:聊聊|说说|聊一下|帮我|请问)[\s\p{P}]*)+/u, '')
   const substrings = new Set<string>()
@@ -135,6 +141,8 @@ export function createApp(options: AssistantOptions) {
       throw error
     }
   })()
+  const knowledgeStore = new KnowledgeStore(db)
+  const knowledge = options.knowledgeProviders && new KnowledgeEngine(options.knowledgeProviders, knowledgeStore, options.onKnowledgeTrace)
   const notes = options.notes ?? []
   const noStickers: StickerMeta[] = []
   const stickers = options.stickers ?? noStickers
@@ -144,6 +152,8 @@ export function createApp(options: AssistantOptions) {
   async function answer({ id: owner, contextExclusions }: TurnOwner, text: string): Promise<{ answer: string, sources: SourceRef[], sticker: StickerRef | null }> {
     const [command] = text.split(/\s+/, 1)
     const query = text.slice(command.length).trim()
+    if ((command === '/搜索' || command === '/知识') && (!query || query.length > 300))
+      return { answer: '请输入 1 到 300 字的查询。', sources: [], sticker: null }
     const memories = store.memories(owner)
     if (command === '/记住') {
       if (!query || query.length > 500)
@@ -160,9 +170,30 @@ export function createApp(options: AssistantOptions) {
       const removed = /^\d+$/.test(query) && Number.isSafeInteger(id) && store.forget(owner, id)
       return { answer: removed ? '已删除该长期记忆。' : '没有找到该记忆。请用 /记忆 查看编号。', sources: [], sticker: null }
     }
+    if (knowledge && command !== '/知识') {
+      const now = (options.now?.() ?? new Date()).toISOString()
+      const ownedNotes = notes.filter(note => note.principal === owner).map(note => ({
+        id: `note:${digest(JSON.stringify([note.title, note.content])).toString('hex')}`,
+        title: note.title,
+        content: note.content,
+        eventDate: null,
+        publishedAt: null,
+        expiresAt: null,
+        kind: 'note' as const,
+      }))
+      const candidates = recallNotes([...ownedNotes, ...knowledgeStore.list(owner, now)], text)
+      const resolved = await knowledge.resolve(owner, command === '/搜索' ? query : text, candidates, now, command === '/搜索')
+      if (resolved.mode !== 'chat') {
+        if (resolved.notice)
+          return { answer: resolved.notice, sources: [], sticker: null }
+        const sourceType = resolved.sources.some(source => 'url' in source && source.url) ? 'web' : 'notes'
+        const response = await options.generate({ text: command === '/搜索' ? query : text, persona: options.persona, history: [], memories: [], sources: resolved.sources, sourceType, stickers: noStickers })
+        if (!response.trim())
+          throw new Error('Model returned no text')
+        return { answer: response.replace(/https?:\/\/[^\s<>]+/giu, '[链接见来源]'), sources: resolved.sources.map(publicSource), sticker: null }
+      }
+    }
     const sourceType = command === '/搜索' ? 'web' : command === '/知识' ? 'notes' : null
-    if (sourceType && (!query || query.length > 300))
-      return { answer: '请输入 1 到 300 字的查询。', sources: [], sticker: null }
     let sources: Source[]
     if (sourceType === 'web') {
       if (!options.search)
@@ -261,6 +292,7 @@ export function createApp(options: AssistantOptions) {
     await next()
   })
   app.get(`${api}/turns`, c => c.json({ turns: store.history(c.get('principal').id) }))
+  app.get(`${api}/knowledge`, c => c.json({ entries: knowledgeStore.audit(c.get('principal').id) }))
   app.post(`${api}/turns`, bodyLimit({ maxSize: 24000, onError: c => c.json({ error: 'too_large' }, 413) }), async (c) => {
     const raw: unknown = await c.req.json().catch(() => null)
     const parsed = v.safeParse(browserMessage, raw)

@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app'
 import { loadConfig } from './config'
 import { connectDingTalk, makeDingTalkStickerResolver } from './dingtalk'
+import { makeKnowledgeProviders } from './knowledge-providers'
 import { makeModel, makeSearch } from './providers'
 import { loadStickerPack } from './stickers'
 import { mountWeb } from './web'
@@ -17,7 +18,8 @@ async function main() {
     throw new Error('Set AIRI_ASSISTANT_CONFIG')
   const config = loadConfig(path)
   const stickers = config.stickerDir ? loadStickerPack(config.stickerDir) : undefined
-  const assistant = createApp({ ...config, stickers, generate: makeModel(config.model), search: config.tavilyKey ? makeSearch(config.tavilyKey) : undefined })
+  const knowledgeProviders = config.knowledge && config.tavilyKey ? makeKnowledgeProviders({ ...config.model, thinking: config.knowledge.thinking }, config.tavilyKey, config.knowledge.trustedHosts) : undefined
+  const assistant = createApp({ ...config, stickers, knowledgeProviders, onKnowledgeTrace: trace => console.info(JSON.stringify({ event: 'knowledge-resolution', ...trace })), generate: makeModel(config.model), search: config.tavilyKey ? makeSearch(config.tavilyKey) : undefined })
   mountWeb(assistant.app, config.stageDir, { stickerDir: config.stickerDir, stickers })
   const server = serve({ fetch: assistant.app.fetch, hostname: '127.0.0.1', port: config.port })
   let stopDingTalk: (() => Promise<void>) | undefined

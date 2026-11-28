@@ -25,6 +25,10 @@ const configSchema = v.strictObject({
   principals: v.pipe(v.array(principal), v.minLength(1), v.maxLength(10)),
   model: v.strictObject({ baseUrl: v.pipe(text, v.url()), key: text, model: identity }),
   tavilyKey: v.optional(text),
+  knowledge: v.optional(v.strictObject({
+    trustedHosts: v.pipe(v.array(v.pipe(text, v.regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/))), v.maxLength(50)),
+    thinking: v.optional(v.picklist(['enabled', 'disabled'])),
+  })),
   dingtalk: v.optional(v.strictObject({ clientId: identity, clientSecret: text })),
   notes: v.optional(v.pipe(v.array(note), v.maxLength(200)), []),
 })
@@ -68,6 +72,8 @@ export function loadConfig(path: string) {
   if (!parsed.success)
     throw new Error('Invalid assistant configuration')
   const config = parsed.output
+  if (config.knowledge && !config.tavilyKey)
+    throw new Error('Automatic knowledge search requires Tavily credentials')
   const ids = new Set(config.principals.map(person => person.id))
   const keys = new Set(config.principals.map(person => person.key))
   const bindings = config.principals.flatMap(person => person.dingtalk ? [JSON.stringify(person.dingtalk)] : [])

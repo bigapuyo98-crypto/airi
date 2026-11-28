@@ -9,6 +9,26 @@ import { loadConfig } from './config'
 const principals = [{ id: 'fixture', key: 'test-key-that-is-long-enough-only-fixture' }]
 const model = { baseUrl: 'https://example.com/v1', key: 'fixture', model: 'fixture' }
 
+it('requires search credentials and validates the automatic knowledge configuration', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'airi-config-test-'))
+  try {
+    const path = join(dir, 'assistant.json')
+    const base = { dbPath: join(dir, 'assistant.sqlite'), principals, model }
+    const knowledge = { trustedHosts: ['example.com'], thinking: 'disabled' }
+    writeFileSync(path, JSON.stringify({ ...base, knowledge }))
+    expect(() => loadConfig(path)).toThrow('requires Tavily credentials')
+    writeFileSync(path, JSON.stringify({ ...base, tavilyKey: 'fixture-key', knowledge }))
+    expect(loadConfig(path).knowledge).toEqual(knowledge)
+    for (const invalid of [{ trustedHosts: ['*.example.com'] }, { ...knowledge, thinking: 'automatic' }]) {
+      writeFileSync(path, JSON.stringify({ ...base, tavilyKey: 'fixture-key', knowledge: invalid }))
+      expect(() => loadConfig(path)).toThrow('Invalid assistant configuration')
+    }
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('loads optional principal context exclusions without changing raw message IDs', () => {
   const dir = mkdtempSync(join(tmpdir(), 'airi-config-test-'))
   try {

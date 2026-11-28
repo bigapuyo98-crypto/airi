@@ -15,7 +15,8 @@ Use Node 24.22.1 or later in the Node 24 line. Put the JSON config and SQLite fi
 | `principals[].contextExclusions` | Optional array of up to 50 entries, such as `[{ "channel": "web", "id": "fixture-turn-17" }]`. The `channel` is `web` or `dingtalk`. |
 | `dingtalk` | Set `clientId` and `clientSecret` when one or more principals use DingTalk. Use an enterprise bot in Stream mode. |
 | `persona` | Optional server-side character and response style. |
-| `tavilyKey` | Optional key for `/搜索 query`. Only the explicit query goes to Tavily. |
+| `tavilyKey` | Optional Tavily key. Enables `/搜索 query`. Also required when `knowledge` is set. |
+| `knowledge` | Optional `{ "trustedHosts": ["example.com"] }`. Enables automatic knowledge lookup and search. Use exact lowercase source hostnames, up to 50. |
 | `notes` | Optional array of `{ "principal": "owner", "title": "…", "content": "…" }` records. Chat recalls relevant notes from the signed-in principal. `/知识 query` searches that principal's notes for the exact query. |
 | `stageDir` | Absolute path to the optional Stage build. Build it with base `/airi/`. |
 | `stickerDir` | Absolute path to an optional read-only sticker pack. It must be separate from `stageDir`. Keep the config and database outside both directories. |
@@ -35,7 +36,35 @@ A sticker pack has a `catalog.json` array and a GIF named `<id>.gif` for each en
 
 The prompt asks the model to match the sticker to the emotion at the end of the reply. For factual or serious replies, the default is no sticker.
 
-The web page stores its access key in memory until it is locked or closed. `/记住 text`, `/记忆` and `/忘记 id` change the long-term memory list, not the chat archive. Search and notes use the retrieved material for the current answer. They do not update memories. Knowledge lookup is a small text collection, not a document importer.
+The web page stores its access key in memory until it is locked or closed. `/记住 text`, `/记忆` and `/忘记 id` change the long-term memory list, not the chat archive. Configured notes and collected web knowledge remain separate from personal memories.
+
+## Automatic knowledge and search
+
+Set `knowledge` and `tavilyKey` together to enable this flow for both web and DingTalk questions. Each principal owns its collected knowledge. Choose source hostnames for the topics that the assistant serves. An empty list permits discovery but prevents using or accepting web evidence.
+
+For providers that support `thinking.type`, set `knowledge.thinking` to `disabled` or `enabled`. This setting applies only to knowledge decisions and evidence review. DeepSeek reasoning shares the output token budget with JSON. Use `disabled` when reasoning exhausts that budget. Omit the setting for providers without this API field. Ordinary replies keep their existing model configuration.
+
+For factual questions, the assistant recalls matching notes and accepted knowledge, then checks whether they answer the question. Missing, expired, or conflicting evidence triggers a public search. Small talk and personal questions use the existing conversation flow. `/搜索 query` forces a search. `/知识 query` continues to search configured notes.
+
+Search queries use the current question. Private notes, persona, memories, and chat history are excluded from the query-generation context. Private notes can help answer locally. Their content does not enter the web evidence review. User-provided private details in a question still require the model to select a minimal public query.
+
+Each question permits two searches, five metadata results per search, and three page extractions in total. Configured hosts rank before other hosts during page selection. The second search has only the remaining extraction budget. Each page contributes at most 16,000 characters to review. Search metadata alone cannot qualify as evidence.
+
+The model assesses relevance, direct support, source authority, event date, reuse value, and conflicts. The program checks source IDs, content hashes, exact evidence quotes, host eligibility, and dates. It ranks usable evidence by relevance, authority, publication time, then provider position. Provider scores remain relevance metadata and do not establish truth.
+
+| Decision | Requirement and use |
+|---|---|
+| `accepted` | Direct evidence from a configured host, assessed as a primary source for the claim, with reuse value and no unresolved conflict. Available for later questions. |
+| `candidate` | Evidence needs further verification. Supported secondary reports from configured hosts can inform the current answer with attribution. They do not enter later recall. |
+| `rejected` | Missing direct evidence, unsuitable dates, or unresolved conflicts. Excluded from answers and recall. |
+
+Stable facts have no automatic expiry. Changing facts expire after 24 hours. News expires at the next midnight in `Asia/Shanghai`. Today queries require both the event and publication dates to match that calendar day. Recent queries require publication within seven days. Fetch time does not replace event or publication time.
+
+Expired evidence requires a new fetch before another observation can extend its validity. Replays and mirrored content within the validity period share one snapshot. Conflicts append separate events and block every observation of the same evidence version. A new fetch alone cannot clear a conflict.
+
+`GET /airi/assistant/api/knowledge` uses the normal bearer authentication. It returns the caller's decisions, evidence quotes, dates, policy/model versions, assessment dimensions, and conflict reasons. The SQLite backup includes `knowledge_snapshots` and `knowledge_conflicts` alongside the chat tables. Snapshots retain the reviewed document and model assessment for audit.
+
+The runtime logs a random resolution ID, state transitions, remaining budgets, duration, and a sanitized failure category. It does not log questions, queries, source text, or credentials. Search and model failures remain failed or unknown turns. Unverified material does not become a fabricated answer.
 
 ## Build and run
 
